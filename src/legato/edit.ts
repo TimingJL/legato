@@ -1,0 +1,838 @@
+// Editing the score from the staff: every command is a small, local change to
+// the Legato source text, so the text stays the single source of truth.
+//
+// A selection is { voice, at }: the voice index and the source offset where the
+// selected note (or rest / chord) token starts.
+import { parseLegato, type LineRef, type ParseResult } from './format';
+import { fraction, isMusic, lenMul, lenStr, tokenize, type Tok, type TokKind } from './tokens';
+import { restsAt } from './beam';
+
+export * from './tokens';
+
+const TUPLET_Q: Record<number, number> = { 2: 3, 3: 2, 4: 3, 6: 2 };
+
+// ---------- Pitch ----------
+
+const LETTERS = 'CDEFGAB';
+const LETTER_PC = [0, 2, 4, 5, 7, 9, 11];
+const ACC_ALTER: Record<string, number> = { '^^': 2, '^': 1, '=': 0, '_': -1, __: -2 };
+const ALTER_ACC: Record<number, string> = { 2: '^^', 1: '^', 0: '=', [-1]: '_', [-2]: '__' };
+
+/** Diatonic step number: C4 (ABC `C`) = 28. */
+export function diatonic(letter: string, oct: string): number {
+  const base = letter === letter.toLowerCase() ? 5 : 4;
+  let o = base;
+  for (const c of oct) o += c === "'" ? 1 : -1;
+  return LETTERS.indexOf(letter.toUpperCase()) + 7 * o;
+}
+
+export function spell(d: number): { letter: string; oct: string } {
+  const o = Math.floor(d / 7);
+  const l = LETTERS[d - 7 * o];
+  if (o >= 5) return { letter: l.toLowerCase(), oct: "'".repeat(o - 5) };
+  return { letter: l, oct: ','.repeat(4 - o) };
+}
+
+export const midiOf = (d: number, alter: number) => 12 * (Math.floor(d / 7) + 1) + LETTER_PC[d % 7] + alter;
+
+const MAJOR_FIFTHS: Record<string, number> = {
+  C: 0, G: 1, D: 2, A: 3, E: 4, B: 5, 'F#': 6, 'C#': 7, F: -1, Bb: -2, Eb: -3, Ab: -4, Db: -5, Gb: -6, Cb: -7,
+};
+const MINOR_FIFTHS: Record<string, number> = {
+  A: 0, E: 1, B: 2, 'F#': 3, 'C#': 4, 'G#': 5, 'D#': 6, 'A#': 7, D: -1, G: -2, C: -3, F: -4, Bb: -5, Eb: -6, Ab: -7,
+};
+
+export interface KeySig {
+  /** Alteration per letter index (C=0 … B=6). */
+  alters: number[];
+  /** Letter index of 簡譜 "1" (the major tonic, or the relative major in minor). */
+  doLetter: number;
+}
+
+export function keySig(key: string): KeySig {
+  const m = key.trim().match(/^([A-Ga-g])([#b]?)\s*(m(?!aj)\w*)?/);
+  if (!m) return { alters: [0, 0, 0, 0, 0, 0, 0], doLetter: 0 };
+  const name = m[1].toUpperCase() + m[2];
+  const minor = !!m[3];
+  const fifths = (minor ? MINOR_FIFTHS : MAJOR_FIFTHS)[name] ?? 0;
+  const alters = [0, 0, 0, 0, 0, 0, 0];
+  const order = fifths > 0 ? 'FCGDAEB' : 'BEADGCF';
+  for (let k = 0; k < Math.abs(fifths); k++) alters[LETTERS.indexOf(order[k])] = fifths > 0 ? 1 : -1;
+  const tonic = LETTERS.indexOf(m[1].toUpperCase());
+  return { alters, doLetter: minor ? (tonic + 2) % 7 : tonic };
+}
+
+// ---------- A voice as a token stream ----------
+
+export interface VTok extends Tok {
+  /** Absolute source offsets. */
+  abs: number;
+  absEnd: number;
+  /** Which note line of the voice (0-based) and its source start. */
+  line: number;
+  lineStart: number;
+  /** Timing in whole notes. */
+  pos: number;
+  dur: number;
+  measure: number;
+  /** Diatonic step of the (first) note, and its sounding alteration. */
+  d?: number;
+  alter?: number;
+}
+
+export interface Ctx {
+  key: KeySig;
+  meter: number;
+  /** The meter as written (e.g. "6/8"): needed to tell simple from compound time. */
+  meterText: string;
+  unit: number;
+}
+
+export function contextOf(parsed: ParseResult): Ctx {
+  return {
+    key: keySig(parsed.score.key),
+    meter: fraction(parsed.score.meter),
+    meterText: parsed.score.meter,
+    unit: fraction(parsed.score.unit),
+  };
+}
+
+export interface VoiceLines {
+  lines: { start: number; text: string }[];
+}
+
+export function voiceLines(parsed: ParseResult, v: number): VoiceLines['lines'] {
+  const voice = parsed.score.voices[v];
+  if (!voice) return [];
+  const out: { start: number; text: string }[] = [];
+  voice.lines.forEach((text, k) => {
+    const s = voice.sources?.[k] ?? -1;
+    if (s >= 0) out.push({ start: s, text });
+  });
+  return out;
+}
+
+export function voiceTokens(parsed: ParseResult, v: number, ctx: Ctx): VTok[] {
+  const out: VTok[] = [];
+  let pos = 0;
+  let measure = 0;
+  let inMeasure = false;
+  let tupletLeft = 0;
+  let tupletMul = 1;
+  let barAcc = new Map<number, number>();
+  voiceLines(parsed, v).forEach(({ start, text }, line) => {
+    for (const t of tokenize(text)) {
+      const vt: VTok = { ...t, abs: start + t.start, absEnd: start + t.end, line, lineStart: start, pos, dur: 0, measure };
+      if (t.kind === 'bar') {
+        if (inMeasure) measure++;
+        inMeasure = false;
+        barAcc = new Map();
+        vt.measure = measure;
+      } else if (t.kind === 'tuplet') {
+        tupletLeft = t.p ?? 3;
+        tupletMul = (TUPLET_Q[tupletLeft] ?? 2) / tupletLeft;
+      } else if (isMusic(t)) {
+        let mul = lenMul(t.len);
+        if (t.kind === 'chord') {
+          const first = tokenize(t.inner ?? '').find((x) => x.kind === 'note');
+          if (first) {
+            mul *= lenMul(first.len);
+            vt.d = diatonic(first.letter, first.oct);
+          }
+        }
+        if (t.kind === 'note') {
+          const d = diatonic(t.letter, t.oct);
+          vt.d = d;
+          if (t.acc) barAcc.set(d, ACC_ALTER[t.acc]);
+          vt.alter = barAcc.get(d) ?? ctx.key.alters[d % 7];
+        }
+        // `Z` is a whole-measure rest, whatever the meter.
+        if (t.kind === 'rest' && t.letter === 'Z') mul = (t.len ? Number(t.len) || 1 : 1) * (ctx.meter / ctx.unit);
+        if (tupletLeft > 0) {
+          mul *= tupletMul;
+          tupletLeft--;
+        }
+        vt.dur = mul * ctx.unit;
+        pos += vt.dur;
+        inMeasure = true;
+      }
+      out.push(vt);
+    }
+  });
+  return out;
+}
+
+/** How full the measure is up to and including token `i`. */
+function fillAt(toks: VTok[], i: number): number {
+  let f = 0;
+  for (let j = i; j >= 0 && toks[j].kind !== 'bar'; j--) f += toks[j].dur;
+  return f;
+}
+
+// ---------- Mapping between the rendered score and the source ----------
+
+// The score's ABC and the source differ in spacing (beams are re-spaced, and
+// transposed parts are rewritten), so tokens are matched by their position
+// among the non-space tokens of the line.
+const solid = (text: string) => tokenize(text).filter((t) => t.kind !== 'space');
+
+function tokenIndexAt(text: string, offset: number): { toks: Tok[]; i: number } {
+  const toks = solid(text);
+  // abcjs counts the space before a note as part of it (e.g. right after a bar
+  // line), so a position inside whitespace means the token that follows.
+  const i = toks.findIndex((t) => offset < t.end);
+  return { toks, i };
+}
+
+/** abcjs character position -> source offset of the music token there. */
+export function abcToSrc(lineMap: LineRef[], abcChar: number): { voice: number; at: number } | null {
+  const ref = lineMap.find((r) => r.abcStart <= abcChar && abcChar < r.abcStart + r.abcText.length);
+  if (!ref) return null;
+  const a = tokenIndexAt(ref.abcText, abcChar - ref.abcStart);
+  if (a.i < 0) return null;
+  const s = solid(ref.srcText);
+  if (s.length !== a.toks.length) return null;
+  const t = s[a.i];
+  return isMusic(t) ? { voice: ref.voice, at: ref.srcStart + t.start } : null;
+}
+
+/** Source offset of a music token -> abcjs character position of its note. */
+export function srcToAbc(lineMap: LineRef[], at: number): number | null {
+  const ref = lineMap.find((r) => r.srcStart <= at && at < r.srcStart + r.srcText.length);
+  if (!ref) return null;
+  const s = solid(ref.srcText);
+  const i = s.findIndex((t) => t.start === at - ref.srcStart);
+  if (i < 0) return null;
+  const a = solid(ref.abcText);
+  if (a.length !== s.length) return null;
+  return ref.abcStart + a[i].core;
+}
+
+// ---------- Commands ----------
+
+export interface Sel {
+  voice: number;
+  at: number;
+  /** Cursor sits after this note (end of the voice): typing adds new notes. */
+  after?: boolean;
+}
+
+export interface Edit {
+  src: string;
+  sel: Sel | null;
+}
+
+export interface Env {
+  src: string;
+  parsed: ParseResult;
+  ctx: Ctx;
+}
+
+function splice(src: string, from: number, to: number, text: string) {
+  return src.slice(0, from) + text + src.slice(to);
+}
+
+function find(env: Env, sel: Sel | null) {
+  if (!sel) return null;
+  const toks = voiceTokens(env.parsed, sel.voice, env.ctx);
+  const i = toks.findIndex((t) => t.abs === sel.at && isMusic(t));
+  return i < 0 ? null : { toks, i, t: toks[i] };
+}
+
+/** Is the selection still pointing at a note? */
+export function validSel(env: Env, sel: Sel | null): boolean {
+  return !!find(env, sel);
+}
+
+/** The last note of a voice: where typing continues by default. */
+export function lastSel(env: Env, voice = 0): Sel | null {
+  const t = [...voiceTokens(env.parsed, voice, env.ctx)].reverse().find(isMusic);
+  return t ? { voice, at: t.abs } : null;
+}
+
+function rebuild(t: Tok, patch: Partial<Tok>): string {
+  const n = { ...t, ...patch };
+  const tie = n.tie ? '-' : '';
+  if (n.kind === 'note') return `${n.prefix}${n.acc}${n.letter}${n.oct}${n.len}${tie}`;
+  if (n.kind === 'rest') return `${n.prefix}${n.letter}${n.len}`;
+  return `${n.prefix}[${n.inner}]${n.len}${tie}`;
+}
+
+function replaceTok(env: Env, sel: Sel, t: VTok, patch: Partial<Tok>): Edit {
+  return { src: splice(env.src, t.abs, t.absEnd, rebuild(t, patch)), sel };
+}
+
+/** Default pitch when there is no neighbouring note: around the middle of the staff. */
+function homeStep(parsed: ParseResult, voice: number): number {
+  const clef = parsed.score.voices[voice]?.clef ?? 'treble';
+  return clef.startsWith('bass') ? 24 : clef === 'alto' || clef === 'tenor' ? 27 : 33; // D3, G3, B4
+}
+
+/** The nearest pitched note at or before `i`. */
+function refStep(toks: VTok[], i: number): number | null {
+  for (let j = i; j >= 0; j--) if (toks[j].d !== undefined) return toks[j].d!;
+  return null;
+}
+
+/** Letter step for a scale degree, in the octave nearest `target`. */
+function degreeStep(ctx: Ctx, degree: number, target: number): number {
+  const letter = (ctx.key.doLetter + degree - 1) % 7;
+  return letter + 7 * Math.round((target - letter) / 7);
+}
+
+/**
+ * Overwrite the selected note (or placeholder rest) with a scale degree
+ * (0 = rest), keeping its length, decorations and tie; then move on to the
+ * next note so a melody can be typed straight through. After the last note
+ * the cursor goes "after" it, where typing adds new notes.
+ */
+export function replaceDegree(
+  env: Env,
+  sel: Sel,
+  degree: number,
+  inputDur?: number,
+  /** Exact staff step to use instead of a scale degree (drum parts). */
+  fixedStep?: number,
+): Edit | null {
+  // Filling a rest: the new note gets the chosen length and the rest of the
+  // rest stays behind it (selected next), so typing walks through the measure.
+  const f0 = find(env, sel);
+  if (f0?.t.kind === 'rest' && inputDur && Math.abs(f0.t.dur - inputDur) > 1e-9) {
+    const fitted = setDuration(env, sel, inputDur);
+    if (fitted && fitted.src !== env.src) return replaceDegree(reparse(env, fitted.src), sel, degree, undefined, fixedStep);
+  }
+  const f = f0 && find(env, sel);
+  if (!f) return null;
+  const { toks, i, t } = f;
+  const tail = (src: string): Edit => {
+    const cur = { voice: sel.voice, at: sel.at };
+    return { src, sel: step(reparse(env, src), cur, 1) ?? { ...cur, after: true } };
+  };
+  // Length as a suffix that works outside a chord.
+  let mul = lenMul(t.len);
+  if (t.kind === 'chord') {
+    const first = tokenize(t.inner ?? '').find((x) => x.kind === 'note');
+    if (first) mul *= lenMul(first.len);
+  }
+  const len = lenStr(mul);
+  if (degree === 0) {
+    return tail(splice(env.src, t.abs, t.absEnd, `${t.prefix}z${len}`));
+  }
+  const ref = refStep(toks, i - 1) ?? t.d ?? homeStep(env.parsed, sel.voice);
+  const d = fixedStep ?? degreeStep(env.ctx, degree, ref);
+  const alter = fixedStep !== undefined ? 0 : env.ctx.key.alters[((d % 7) + 7) % 7];
+  if (t.kind === 'note') {
+    const r = setPitch(env, sel, () => ({ d, alter }));
+    return r && tail(r.src);
+  }
+  // Rest or chord -> a plain note, then let setPitch sort out accidentals.
+  const s0 = spell(d);
+  const asNote = splice(env.src, t.abs, t.absEnd, `${t.prefix}${s0.letter}${s0.oct}${len}${t.tie ? '-' : ''}`);
+  const env2 = reparse(env, asNote);
+  const r = setPitch(env2, sel, () => ({ d, alter }));
+  return tail(r ? r.src : asNote);
+}
+
+/**
+ * Type a scale degree (1–7, movable do in the score's key) or 0 for a rest,
+ * after the selected note, with the given length (whole notes).
+ */
+export function insertDegree(
+  env: Env,
+  sel: Sel | null,
+  degree: number,
+  dur: number,
+  fixedStep?: number,
+): Edit | null {
+  const { parsed, ctx } = env;
+  const voice = sel?.voice ?? 0;
+  if (!parsed.score.voices[voice]) return null;
+  const toks = voiceTokens(parsed, voice, ctx);
+  const f = sel ? find(env, sel) : null;
+  const len = lenStr(dur / ctx.unit);
+
+  let text: string;
+  if (degree === 0) text = `z${len}`;
+  else {
+    const ref = f ? refStep(f.toks, f.i) : refStep(toks, toks.length - 1);
+    const s = spell(fixedStep ?? degreeStep(ctx, degree, ref ?? homeStep(parsed, voice)));
+    text = `${s.letter}${s.oct}${len}`;
+  }
+
+  // Where to put it.
+  let at: number;
+  let insert: string;
+  if (!f) {
+    const last = [...toks].reverse().find((t) => t.kind !== 'space');
+    if (!last) return insertIntoEmptyVoice(env, voice, text);
+    if (last.kind === 'bar' && /\]/.test(last.bar ?? '')) {
+      at = last.abs;
+      insert = `${text} `;
+    } else {
+      at = last.absEnd;
+      insert = ` ${text}`;
+    }
+  } else {
+    const { i, t } = f;
+    const next = toks.slice(i + 1).find((x) => x.kind !== 'space');
+    const full = fillAt(toks, i) >= ctx.meter - 1e-9;
+    if (full && next?.kind === 'bar') {
+      if (/\]|:\|/.test(next.bar ?? '')) {
+        // Last measure is full: open a new one before the final bar.
+        at = next.abs;
+        insert = `| ${text} `;
+      } else {
+        // Continue in the next measure.
+        const lineBars = toks.filter((x) => x.line === next.line && x.kind === 'bar').length;
+        const atLineEnd = !toks.slice(toks.indexOf(next) + 1).some((x) => x.line === next.line && x.kind !== 'space');
+        at = next.absEnd;
+        insert = atLineEnd && lineBars >= 4 && !lyricFollows(env.src, next.lineStart) ? `\n${text}` : ` ${text}`;
+      }
+    } else {
+      at = t.absEnd;
+      insert = ` ${text}`;
+    }
+  }
+
+  let src = splice(env.src, at, at, insert);
+  const newAt = at + insert.indexOf(text);
+  // A measure that just became full at the end of the voice gets its bar line.
+  const after = reparse(env, src);
+  const nt = voiceTokens(after.parsed, voice, ctx);
+  const ni = nt.findIndex((x) => x.abs === newAt);
+  if (ni >= 0) {
+    const rest = nt.slice(ni + 1).filter((x) => x.kind !== 'space');
+    if (rest.length === 0 && Math.abs(fillAt(nt, ni) - ctx.meter) < 1e-9) {
+      src = splice(src, nt[ni].absEnd, nt[ni].absEnd, ' |');
+    }
+  }
+  return { src, sel: { voice, at: newAt } };
+}
+
+function lyricFollows(src: string, lineStart: number): boolean {
+  const nl = src.indexOf('\n', lineStart);
+  if (nl < 0) return false;
+  const next = src.slice(nl + 1).split('\n')[0];
+  return next.trim().startsWith('>');
+}
+
+function insertIntoEmptyVoice(env: Env, voice: number, text: string): Edit | null {
+  const lines = env.src.split('\n');
+  let n = -1;
+  let offset = 0;
+  for (const line of lines) {
+    if (line.trim().startsWith('## ') && ++n === voice) {
+      const at = offset + line.length;
+      return { src: splice(env.src, at, at, `\n${text}`), sel: { voice, at: at + 1 } };
+    }
+    offset += line.length + 1;
+  }
+  return null;
+}
+
+function reparse(env: Env, src: string): Env {
+  return { ...env, src, parsed: parseLegato(src) };
+}
+
+/** Respell a pitch moved by one semitone, preferring the simpler accidental. */
+function moveSemitone(d: number, alter: number, dir: 1 | -1): { d: number; alter: number } {
+  const target = midiOf(d, alter) + dir;
+  const same = { d, alter: target - midiOf(d, 0) };
+  const nd = d + dir;
+  const other = { d: nd, alter: target - midiOf(nd, 0) };
+  const options = [same, other].filter((o) => Math.abs(o.alter) <= 2);
+  options.sort((a, b) => Math.abs(a.alter) - Math.abs(b.alter) || (dir > 0 ? b.alter - a.alter : a.alter - b.alter));
+  return options[0];
+}
+
+/** Change the pitch of the selected note, keeping later notes in the bar sounding the same. */
+function setPitch(env: Env, sel: Sel, change: (d: number, alter: number) => { d: number; alter: number }): Edit | null {
+  const f = find(env, sel);
+  if (!f || f.t.kind !== 'note' || f.t.d === undefined) return null;
+  const { toks, i, t } = f;
+  const next = change(t.d!, t.alter ?? 0);
+
+  // The alteration a note at step d would get from context at token i.
+  const contextAlter = (d: number) => {
+    for (let j = i - 1; j >= 0 && toks[j].kind !== 'bar'; j--) {
+      const x = toks[j];
+      if (x.kind === 'note' && x.d === d && x.acc) return ACC_ALTER[x.acc];
+    }
+    return env.ctx.key.alters[((d % 7) + 7) % 7];
+  };
+  const s = spell(next.d);
+  const acc = next.alter === contextAlter(next.d) ? '' : ALTER_ACC[next.alter];
+
+  // Later notes in this bar that relied on an accidental this note set or changes.
+  const edits: { from: number; to: number; text: string }[] = [
+    { from: t.abs, to: t.absEnd, text: rebuild(t, { acc, letter: s.letter, oct: s.oct }) },
+  ];
+  const affected = new Set([t.d!, next.d]);
+  const effective = new Map<number, number>(); // step -> alter after the edit, as we walk
+  if (acc) effective.set(next.d, next.alter);
+  for (let j = i + 1; j < toks.length && toks[j].kind !== 'bar'; j++) {
+    const x = toks[j];
+    if (x.kind !== 'note' || x.d === undefined) continue;
+    if (x.acc) {
+      effective.set(x.d, ACC_ALTER[x.acc]);
+      continue;
+    }
+    if (!affected.has(x.d)) continue;
+    const now = effective.get(x.d) ?? contextAlter(x.d);
+    if (now !== x.alter) {
+      edits.push({ from: x.abs, to: x.absEnd, text: rebuild(x, { acc: ALTER_ACC[x.alter ?? 0] }) });
+      effective.set(x.d, x.alter ?? 0);
+    }
+  }
+  let src = env.src;
+  for (const e of edits.sort((a, b) => b.from - a.from)) src = splice(src, e.from, e.to, e.text);
+  return { src, sel };
+}
+
+export const semitone = (env: Env, sel: Sel, dir: 1 | -1) => setPitch(env, sel, (d, a) => moveSemitone(d, a, dir));
+
+export const octave = (env: Env, sel: Sel, dir: 1 | -1) => {
+  const f = find(env, sel);
+  if (f?.t.kind === 'chord') {
+    // Move every note of the chord.
+    const inner = tokenize(f.t.inner ?? '')
+      .map((x) => {
+        if (x.kind !== 'note') return f.t.inner!.slice(x.start, x.end);
+        const s = spell(diatonic(x.letter, x.oct) + 7 * dir);
+        return rebuild(x, { letter: s.letter, oct: s.oct });
+      })
+      .join('');
+    return replaceTok(env, sel, f.t, { inner });
+  }
+  return setPitch(env, sel, (d, a) => ({ d: d + 7 * dir, alter: a }));
+};
+
+/** Set the selected note's length (whole notes). */
+/** Rests for a gap of `len` starting `pos` into the measure, lined up with the beat (beam.ts). */
+const rests = (ctx: Ctx, pos: number, len: number) => restsAt(pos, len, ctx.meterText, ctx.unit);
+
+/** Where token `i` starts within its measure (whole notes). */
+function posInMeasure(toks: VTok[], i: number): number {
+  let a = i;
+  while (a > 0 && toks[a - 1].kind !== 'bar') a--;
+  return toks[i].pos - toks[a].pos;
+}
+
+/** A token rewritten with a new length (whole notes). */
+function withLen(t: Tok, dur: number, unit: number): string {
+  let mul = dur / unit;
+  if (t.kind === 'chord') {
+    const first = tokenize(t.inner ?? '').find((x) => x.kind === 'note');
+    if (first) mul /= lenMul(first.len);
+  }
+  // A whole-measure rest (`Z`) that gets a length becomes an ordinary rest.
+  return rebuild(t, { len: lenStr(mul), ...(t.kind === 'rest' ? { letter: 'z' } : {}) });
+}
+
+/**
+ * Set the selected note's length (whole notes) while keeping the measure's
+ * total: a shorter note leaves rests behind it; a longer one takes the time
+ * from what follows in the same measure (shortening the last thing it reaches).
+ */
+export function setDuration(env: Env, sel: Sel, dur: number): Edit | null {
+  const f = find(env, sel);
+  if (!f) return null;
+  const { toks, i, t } = f;
+  const unit = env.ctx.unit;
+  const old = t.dur;
+  // Inside a tuplet the arithmetic differs; just set the written length.
+  const inTuplet = Math.abs(old - (durationOf(env, sel) ?? old)) > 1e-9;
+  if (inTuplet || Math.abs(dur - old) < 1e-9) return replaceTok(env, sel, t, { len: lenStr(dur / unit) });
+
+  if (dur < old) {
+    const at = posInMeasure(toks, i);
+    const text = [withLen(t, dur, unit), ...rests(env.ctx, at + dur, old - dur)].join(' ');
+    return { src: splice(env.src, t.abs, t.absEnd, text), sel };
+  }
+  let need = dur - old;
+  let end = t.absEnd;
+  const tail: string[] = [];
+  for (let j = i + 1; j < toks.length && need > 1e-9; j++) {
+    const x = toks[j];
+    if (x.kind === 'space') continue;
+    if (!isMusic(x) || x.line !== t.line) break; // stop at bar lines, slurs, line ends…
+    if (x.dur <= need + 1e-9) {
+      need -= x.dur;
+      end = x.absEnd;
+    } else {
+      const remain = x.dur - need;
+      tail.push(...(x.kind === 'rest' ? rests(env.ctx, posInMeasure(toks, i) + dur, remain) : [withLen(x, remain, unit)]));
+      end = x.absEnd;
+      need = 0;
+    }
+  }
+  const text = [withLen(t, dur, unit), ...tail].join(' ');
+  return { src: splice(env.src, t.abs, end, text), sel };
+}
+
+/** Kind of the selected token. */
+export function kindOf(env: Env, sel: Sel | null): TokKind | null {
+  return find(env, sel)?.t.kind ?? null;
+}
+
+/** The selected note's length in whole notes (ignoring tuplets). */
+export function durationOf(env: Env, sel: Sel | null): number | null {
+  const f = find(env, sel);
+  if (!f) return null;
+  let mul = lenMul(f.t.len);
+  if (f.t.kind === 'chord') {
+    const first = tokenize(f.t.inner ?? '').find((x) => x.kind === 'note');
+    if (first) mul *= lenMul(first.len);
+  }
+  return mul * env.ctx.unit;
+}
+
+export function toggleTie(env: Env, sel: Sel): Edit | null {
+  const f = find(env, sel);
+  if (!f || f.t.kind === 'rest') return null;
+  return replaceTok(env, sel, f.t, { tie: !f.t.tie });
+}
+
+const DYNAMICS = ['pppp', 'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'ffff', 'sfz'];
+
+// Decorations that abcjs only knows by their one-character shorthand.
+const SHORTHAND: Record<string, string> = { staccato: '.' };
+
+/** Toggle a decoration such as `!fermata!`; dynamics replace each other. */
+export function toggleDecoration(env: Env, sel: Sel, name: string): Edit | null {
+  const f = find(env, sel);
+  if (!f) return null;
+  const parts: string[] = [...(f.t.prefix.match(/![^!\s]*!|\+[^+\s]*\+|"[^"]*"|./g) ?? [])];
+  const deco = SHORTHAND[name] ?? `!${name}!`;
+  const has = parts.includes(deco);
+  let kept = parts.filter((p) => p !== deco);
+  if (!has && DYNAMICS.includes(name)) kept = kept.filter((p) => !DYNAMICS.includes(p.replace(/!/g, '')));
+  const prefix = has ? kept.join('') : [...kept, deco].join('');
+  return replaceTok(env, sel, f.t, { prefix });
+}
+
+export function decorations(env: Env, sel: Sel | null): string[] {
+  const f = find(env, sel);
+  if (!f) return [];
+  const parts = f.t.prefix.match(/![^!\s]*!|\+[^+\s]*\+|"[^"]*"|./g) ?? [];
+  return parts.map((p) => Object.keys(SHORTHAND).find((k) => SHORTHAND[k] === p) ?? p.replace(/^!|!$/g, ''));
+}
+
+/** Delete the selected note; select the one before it (or after). */
+export function deleteNote(env: Env, sel: Sel): Edit | null {
+  const f = find(env, sel);
+  if (!f) return null;
+  const { toks, i, t } = f;
+  let from = t.abs;
+  let to = t.absEnd;
+  // Take one neighbouring space with it.
+  if (toks[i - 1]?.kind === 'space' && toks[i - 1].line === t.line) from = toks[i - 1].absEnd - 1;
+  else if (toks[i + 1]?.kind === 'space' && toks[i + 1].line === t.line) to += 1;
+  const prev = toks.slice(0, i).reverse().find(isMusic);
+  const next = toks.slice(i + 1).find(isMusic);
+  const src = splice(env.src, from, to, '');
+  const removed = to - from;
+  const sel2 = prev
+    ? { voice: sel.voice, at: prev.abs, ...(sel.after ? { after: true } : {}) }
+    : next
+      ? { voice: sel.voice, at: next.abs - removed }
+      : null;
+  return { src, sel: sel2 };
+}
+
+/** Next / previous note in the same voice. */
+export function step(env: Env, sel: Sel, dir: 1 | -1): Sel | null {
+  const f = find(env, sel);
+  if (!f) return null;
+  if (sel.after) return dir < 0 ? { voice: sel.voice, at: sel.at } : null;
+  const list = dir > 0 ? f.toks.slice(f.i + 1) : f.toks.slice(0, f.i).reverse();
+  const t = list.find(isMusic);
+  if (t) return { voice: sel.voice, at: t.abs };
+  // Past the last note of the voice: the cursor goes after it.
+  return dir > 0 ? { voice: sel.voice, at: sel.at, after: true } : null;
+}
+
+/** The note sounding at the same time in another voice. */
+export function otherVoice(env: Env, sel: Sel, dir: 1 | -1): Sel | null {
+  const f = find(env, sel);
+  const v = sel.voice + dir;
+  if (!f || v < 0 || v >= env.parsed.score.voices.length) return null;
+  const toks = voiceTokens(env.parsed, v, env.ctx).filter(isMusic);
+  if (!toks.length) return null;
+  let best = toks[0];
+  for (const t of toks) if (t.pos <= f.t.pos + 1e-9) best = t;
+  return { voice: v, at: best.abs };
+}
+
+/** Measure number (1-based) of the selection, for the status line. */
+export function measureOf(env: Env, sel: Sel | null): number | null {
+  const f = find(env, sel);
+  return f ? f.t.measure + 1 : null;
+}
+
+/** Sounding MIDI pitch of the selected note (first note of a chord), before any transposition. */
+export function pitchOf(env: Env, sel: Sel | null): number | null {
+  const f = find(env, sel);
+  if (!f || f.t.d === undefined) return null;
+  if (f.t.kind === 'chord') {
+    const first = tokenize(f.t.inner ?? '').find((x) => x.kind === 'note');
+    const alter = first?.acc ? ACC_ALTER[first.acc] : env.ctx.key.alters[f.t.d % 7];
+    return midiOf(f.t.d, alter);
+  }
+  return midiOf(f.t.d, f.t.alter ?? 0);
+}
+
+/**
+ * Append a new voice with whole-measure rests matching the first voice's
+ * measures and line breaks, so the parts line up. Selects its first rest.
+ */
+export function addVoice(env: Env, v: { name: string; instrument: string; clef?: string; transposition?: string }): Edit {
+  const { ctx } = env;
+  const lines: string[] = [];
+  if (env.parsed.score.voices.length) {
+    const toks = voiceTokens(env.parsed, 0, ctx);
+    let cur: string[] = [];
+    let line = toks[0]?.line ?? 0;
+    let fill = 0;
+    let lastBar = '|';
+    const flush = () => {
+      if (fill > 1e-9) cur.push(`${rests(ctx, 0, fill).join(' ')} ${lastBar}`);
+      fill = 0;
+    };
+    for (const t of toks) {
+      if (t.line !== line) {
+        if (fill > 1e-9) {
+          lastBar = '|';
+          flush();
+        }
+        if (cur.length) lines.push(cur.join(' '));
+        cur = [];
+        line = t.line;
+      }
+      if (t.kind === 'bar') {
+        lastBar = t.bar ?? '|';
+        flush();
+      } else fill += t.dur;
+    }
+    if (fill > 1e-9) {
+      lastBar = '|]';
+      flush();
+    }
+    if (cur.length) lines.push(cur.join(' '));
+  }
+  if (!lines.length) lines.push(`${rests(ctx, 0, ctx.meter).join(' ')} |]`);
+
+  const attrs = [`instrument: ${v.instrument}`];
+  if (v.clef && v.clef !== 'treble') attrs.push(`clef: ${v.clef}`);
+  if (v.transposition && v.transposition !== 'C') attrs.push(`in: ${v.transposition}`);
+  const header = `## ${v.name} {${attrs.join(', ')}}`;
+  const base = env.src.replace(/\s*$/, '');
+  const src = `${base}\n\n${header}\n${lines.join('\n')}\n`;
+  const index = env.parsed.score.voices.length;
+  const at = base.length + 2 + header.length + 1;
+  return { src, sel: { voice: index, at } };
+}
+
+/**
+ * Delete key on a note: it becomes a rest of the same length, so the measure
+ * keeps its beats; neighbouring plain rests in the measure merge with it.
+ * On a rest: removed only when its measure has more beats than the meter
+ * (e.g. an unused "+" placeholder); otherwise nothing changes.
+ */
+export function clearNote(env: Env, sel: Sel): Edit | null {
+  const f = find(env, sel);
+  if (!f) return null;
+  const { toks, i, t } = f;
+  if (t.kind === 'rest') {
+    let total = 0;
+    let a = i;
+    while (a > 0 && toks[a - 1].kind !== 'bar') a--;
+    for (let j = a; j < toks.length && toks[j].kind !== 'bar'; j++) total += toks[j].dur;
+    return total > env.ctx.meter + 1e-9 ? deleteNote(env, sel) : null;
+  }
+  // Inside a tuplet, keep it simple: a rest with the same written length.
+  if (Math.abs(t.dur - (durationOf(env, sel) ?? t.dur)) > 1e-9) {
+    return { src: splice(env.src, t.abs, t.absEnd, `z${t.len}`), sel };
+  }
+  // The run of plain rests (no decorations) around it, on the same line, in the same measure.
+  const plainRest = (x: VTok) => x.kind === 'rest' && !x.prefix && x.line === t.line;
+  let from = i;
+  let to = i;
+  for (let j = i - 1; j >= 0 && toks[j].kind !== 'bar'; j--) {
+    if (toks[j].kind === 'space') continue;
+    if (!plainRest(toks[j])) break;
+    from = j;
+  }
+  for (let j = i + 1; j < toks.length && toks[j].kind !== 'bar'; j++) {
+    if (toks[j].kind === 'space') continue;
+    if (!plainRest(toks[j])) break;
+    to = j;
+  }
+  let len = 0;
+  for (let j = from; j <= to; j++) len += toks[j].dur;
+  const text = rests(env.ctx, posInMeasure(toks, from), len).join(' ');
+  return { src: splice(env.src, toks[from].abs, toks[to].absEnd, text), sel: { voice: sel.voice, at: toks[from].abs } };
+}
+
+/**
+ * Backspace, like in text: clear the selected note to a rest and step back to
+ * the note before it, so repeated presses keep deleting backwards. On a rest
+ * that can't change, it clears the note before it instead.
+ */
+export function backspace(env: Env, sel: Sel): Edit | null {
+  let r = clearNote(env, sel);
+  if (!r) {
+    const prev = step(env, sel, -1);
+    if (!prev) return null;
+    r = clearNote(env, prev);
+    if (!r) return { src: env.src, sel: prev };
+  }
+  const after = reparse(env, r.src);
+  const back = r.sel ? step(after, r.sel, -1) : null;
+  return { src: r.src, sel: back ?? r.sel };
+}
+
+/** Put the selected note on an exact staff step without moving on (drum parts: ↑↓ change the drum). */
+export function setStep(env: Env, sel: Sel, d: number): Edit | null {
+  return setPitch(env, sel, () => ({ d, alter: 0 }));
+}
+
+/** Staff steps of the selected note or chord. */
+export function stepsOf(env: Env, sel: Sel | null): number[] {
+  const f = find(env, sel);
+  if (!f) return [];
+  if (f.t.kind === 'note') return [f.t.d!];
+  if (f.t.kind === 'chord')
+    return tokenize(f.t.inner ?? '')
+      .filter((x) => x.kind === 'note')
+      .map((x) => diatonic(x.letter, x.oct));
+  return [];
+}
+
+/**
+ * Add a note at staff step `d` to the selected note (making a chord), or take
+ * it out if it is already there — e.g. kick + hi-hat on the same beat.
+ * On a rest it simply becomes that note.
+ */
+export function toggleChordStep(env: Env, sel: Sel, d: number, inputDur?: number): Edit | null {
+  const f = find(env, sel);
+  if (!f) return null;
+  const { t } = f;
+  if (t.kind === 'rest') {
+    const r = replaceDegree(env, sel, 1, inputDur, d);
+    return r && { src: r.src, sel };
+  }
+  const steps = stepsOf(env, sel);
+  const next = steps.includes(d) ? steps.filter((x) => x !== d) : [...steps, d].sort((a, b) => a - b);
+  if (!next.length) return null;
+  // Length lives on the chord (or note), inner notes carry none.
+  const dur = durationOf(env, sel) ?? env.ctx.unit;
+  const len = lenStr(dur / env.ctx.unit);
+  const notes = next.map((x) => {
+    const s0 = spell(x);
+    return `${s0.letter}${s0.oct}`;
+  });
+  const tie = t.tie ? '-' : '';
+  const text = notes.length === 1 ? `${t.prefix}${notes[0]}${len}${tie}` : `${t.prefix}[${notes.join('')}]${len}${tie}`;
+  return { src: splice(env.src, t.abs, t.absEnd, text), sel };
+}

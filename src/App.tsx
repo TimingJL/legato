@@ -1,0 +1,1414 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import abcjs, { type ClickListener, type TuneObject } from 'abcjs';
+import { duplicateVoice, moveVoice, parseLegato, removeVoice, renameVoice, setTranspose, setVoiceAttr, type BarNumbers } from './legato/format';
+import { VoiceMenu } from './components/VoiceMenu';
+import { ExternalAi } from './components/ExternalAi';
+import { DRUMS, drumByKey, drumByStep, drumStep, isDrums } from './legato/drums';
+import { GearIcon, MenuIcon, MoonIcon, StopIcon, SunIcon } from './components/Icons';
+import { findInstrument, instrumentGroups } from './legato/instruments';
+import { Player, type VoiceMix } from './legato/player';
+import { scoreFromLocation, shareUrl } from './legato/share';
+import { keyName, keyOptions, parseKey, transposeTo } from './legato/keys';
+import { DEFAULT_TRANSPOSITION, TRANSPOSITIONS } from './legato/transpositions';
+import {
+  actions,
+  currentScore,
+  ensureCurrent,
+  loadLibrary,
+  saveLibrary,
+  scoreTitle,
+  type Library,
+} from './legato/library';
+import { Drawer } from './components/Drawer';
+import { importFile, type ImportOutcome } from './legato/importer';
+import { measureCount, measureStarts } from './legato/measures';
+import { drawOverlay } from './legato/overlay';
+import { applyTheme, effectiveTheme, loadTheme, systemPrefersDark, type ThemeChoice } from './legato/theme';
+import { LibraryDrawer } from './components/LibraryDrawer';
+import { EditToolbar, DURATIONS } from './components/EditToolbar';
+import * as E from './legato/edit';
+import './App.css';
+
+const MIN_BPM = 20;
+const MAX_BPM = 300;
+
+interface Practice {
+  volume: number;
+  muted: boolean;
+  solo: boolean;
+}
+const DEFAULT_PRACTICE: Practice = { volume: 0.8, muted: false, solo: false };
+
+type ViewMode = 'edit' | 'split' | 'view';
+const VIEW_KEY = 'legato:view';
+const VIEW_MODES: { id: ViewMode; label: string }[] = [
+  { id: 'edit', label: '文字譜' },
+  { id: 'split', label: '雙欄' },
+  { id: 'view', label: '檢視' },
+];
+
+function initialLibrary(): Library {
+  const lib = loadLibrary();
+  const shared = scoreFromLocation();
+  return shared ? actions.addScore(lib, lib.current.projectId, shared) : lib;
+}
+
+const THEME_OPTIONS: { id: ThemeChoice; label: string }[] = [
+  { id: 'system', label: '自動' },
+  { id: 'light', label: '淺色' },
+  { id: 'dark', label: '深色' },
+];
+
+const BARS_KEY = 'legato:barnumbers';
+const BAR_OPTIONS: { id: BarNumbers; label: string }[] = [
+  { id: 'every', label: '每小節' },
+  { id: 'line', label: '每行開頭' },
+  { id: 'none', label: '不顯示' },
+];
+
+function initialBars(): BarNumbers {
+  try {
+    const v = localStorage.getItem(BARS_KEY);
+    if (v === 'every' || v === 'line' || v === 'none') return v;
+  } catch {
+    /* storage unavailable */
+  }
+  return 'every';
+}
+
+// Where people can reach the maker (shown in the settings drawer).
+const CONTACT_NAME = 'Taiming';
+const CONTACT_EMAIL = 'eefozeo@gmail.com';
+
+// abcjs's default line width (px); wider when a line's content needs more.
+const DEFAULT_STAFFWIDTH = 740;
+
+// Zoom levels. 100% shows the score at half the pane's width; the rest scale from there.
+const ZOOM_KEY = 'legato:zoom-v2';
+const ZOOM_STEPS = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const PANE_FRACTION_AT_100 = 0.5;
+
+function initialZoom(): number {
+  try {
+    const v = Number(localStorage.getItem(ZOOM_KEY));
+    if (ZOOM_STEPS.includes(v)) return v;
+  } catch {
+    /* storage unavailable */
+  }
+  return 1;
+}
+
+function stepZoom(z: number, dir: 1 | -1): number {
+  const i = ZOOM_STEPS.findIndex((s) => s >= z - 1e-9);
+  const at = i < 0 ? ZOOM_STEPS.length - 1 : i;
+  return ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, at + dir))];
+}
+
+function initialView(): ViewMode {
+  // Someone opening a shared link wants to read and practice, not edit.
+  if (scoreFromLocation()) return 'view';
+  try {
+    const v = localStorage.getItem(VIEW_KEY);
+    if (v === 'edit' || v === 'split' || v === 'view') return v;
+  } catch {
+    /* storage unavailable */
+  }
+  return 'split';
+}
+
+export default function App() {
+  const [lib, setLib] = useState<Library>(initialLibrary);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [concert, setConcert] = useState(false);
+  const [view, setView] = useState<ViewMode>(initialView);
+  const [barNumbers, setBarNumbers] = useState<BarNumbers>(initialBars);
+  const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
+  // Re-render when the system theme flips while following it.
+  const [, setSystemDark] = useState(systemPrefersDark);
+  // Practice tempo in quarter notes per minute; null follows the score's tempo.
+  const [bpmOverride, setBpmOverride] = useState<number | null>(null);
+  const [bpmDraft, setBpmDraft] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
+  // Position (whole notes) where playback was paused, or null when stopped.
+  const [pausedAt, setPausedAt] = useState<number | null>(null);
+  // Practice range in measure numbers (inclusive), and whether to loop it.
+  // Practice selection in measure numbers (inclusive), like a text selection.
+  const [range, setRange] = useState<{ from: number; to: number } | null>(null);
+  // Playback start point (the "caret"), set by clicking a note.
+  const [caret, setCaret] = useState<{ whole: number; measure: number; startChar: number } | null>(null);
+  // Touch screens have no Shift key: the next tap extends the selection instead.
+  const [extendNext, setExtendNext] = useState(false);
+  const [zoom, setZoom] = useState(initialZoom);
+  const [loopRange, setLoopRange] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [practice, setPractice] = useState<Practice[]>([]);
+  const [tune, setTune] = useState<TuneObject | null>(null);
+  const [toast, setToast] = useState('');
+  const [importing, setImporting] = useState<string | null>(null);
+  // Editing on the staff: on/off, the selected note, and the length new notes get.
+  const [editing, setEditing] = useState(false);
+  // Phones: 100% fills the screen width (half of a phone is too small to tap notes).
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.('(max-width: 700px)').matches ?? false);
+  useEffect(() => {
+    const mq = window.matchMedia?.('(max-width: 700px)');
+    if (!mq) return;
+    const on = () => setNarrow(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  const [sel, setSel] = useState<E.Sel | null>(null);
+  // A note added with "+" that has no pitch yet (a rest drawn dashed until a digit fills it).
+  const [pending, setPending] = useState<E.Sel | null>(null);
+  // Voice waiting for a second click to confirm deletion (settings drawer).
+  const [confirmVoice, setConfirmVoice] = useState<number | null>(null);
+  // Menu opened by clicking a voice name on the score.
+  const [externalOpen, setExternalOpen] = useState(false);
+  const [voiceMenu, setVoiceMenu] = useState<{ voice: number; left: number; top: number } | null>(null);
+  const [inputDur, setInputDur] = useState(1 / 4);
+  const undoRef = useRef<{ src: string; sel: E.Sel | null }[]>([]);
+  const redoRef = useRef<{ src: string; sel: E.Sel | null }[]>([]);
+
+  const scoreRef = useRef<HTMLDivElement>(null);
+  // The tune that is on screen right now. Effects that run in the same commit as a
+  // re-render must use this, not the `tune` state (which still holds the old one).
+  const tuneRef = useRef<TuneObject | null>(null);
+  // Last selection the view scrolled for: only a move to another note scrolls.
+  const scrolledFor = useRef('');
+  const playerRef = useRef<Player | null>(null);
+  const timingRef = useRef<InstanceType<typeof abcjs.TimingCallbacks> | null>(null);
+  // Notes lit up during playback, per voice: a held note stays lit until that
+  // voice moves on, however much the other voices move meanwhile.
+  const highlighted = useRef(new Map<number, Element[]>());
+  const clickRef = useRef<(c: { whole: number; measure: number; startChar: number; shift: boolean }) => void>(() => {});
+
+  const src = currentScore(lib).src;
+  const setSrc = useCallback(
+    (next: string | ((s: string) => string)) =>
+      setLib((l) =>
+        actions.updateCurrentSrc(l, typeof next === 'function' ? next(currentScore(l).src) : next),
+      ),
+    [],
+  );
+
+  const parsed = useMemo(() => parseLegato(src, { concert, barNumbers }), [src, concert, barNumbers]);
+  const { score } = parsed;
+  const env: E.Env = useMemo(() => ({ src, parsed, ctx: E.contextOf(parsed) }), [src, parsed]);
+  const bpm = bpmOverride ?? score.tempo;
+  const origKey = useMemo(() => parseKey(score.key), [score.key]);
+  const currentKeyName = origKey ? keyName(origKey.pc + score.transpose, origKey.minor) : score.key;
+
+  // Persist the library; drop a shared-link hash once it has been imported.
+  const fromOtherTab = useRef(false);
+  useEffect(() => {
+    // Don't echo another tab's change back; with different open scores the tabs would ping-pong.
+    if (fromOtherTab.current) fromOtherTab.current = false;
+    else saveLibrary(lib);
+  }, [lib]);
+  useEffect(() => applyTheme(theme), [theme]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(ZOOM_KEY, String(zoom));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [zoom]);
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!mq) return;
+    const onChange = () => setSystemDark(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  useEffect(() => {
+    try {
+      localStorage.setItem(BARS_KEY, barNumbers);
+    } catch {
+      /* storage unavailable */
+    }
+  }, [barNumbers]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIEW_KEY, view);
+    } catch {
+      /* storage unavailable */
+    }
+  }, [view]);
+  // Another tab changed the library: take its data, keep this tab's open score.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== 'legato:library' || !e.newValue) return;
+      fromOtherTab.current = true;
+      setLib((mine) => {
+        const theirs = loadLibrary();
+        return ensureCurrent({ ...theirs, current: mine.current });
+      });
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  useEffect(() => {
+    const clearHash = () =>
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    if (window.location.hash.startsWith('#s=')) clearHash();
+    // A shared link pasted into an already-open tab only changes the hash.
+    const onHash = () => {
+      const shared = scoreFromLocation();
+      if (!shared) return;
+      setLib((l) => actions.addScore(l, l.current.projectId, shared));
+      setView('view');
+      clearHash();
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  // Keep one practice row per voice.
+  useEffect(() => {
+    setPractice((prev) => score.voices.map((_, i) => prev[i] ?? DEFAULT_PRACTICE));
+  }, [score.voices.length]);
+
+  const mix: VoiceMix[] = useMemo(
+    () => score.voices.map((v, i) => ({ instrument: v.instrument, ...(practice[i] ?? DEFAULT_PRACTICE) })),
+    [score.voices, practice],
+  );
+
+  // Render the score.
+  useEffect(() => {
+    const root = scoreRef.current;
+    if (!root) return;
+    // Fixed layout; zoom just scales the whole picture (see the .score width below).
+    const render = (staffwidth: number) => abcjs.renderAbc(root, parsed.abc, {
+      staffwidth,
+      responsive: 'resize',
+      add_classes: true,
+      visualTranspose: score.transpose,
+      paddingtop: 8,
+      paddingbottom: 8,
+      // abcjs's own click highlight is replaced by our caret and selection.
+      selectionColor: 'currentColor',
+      // abcjs passes the mouse event as a 6th argument its typings leave out.
+      clickListener: ((el: unknown, _tune: number, classes: string, _analysis: unknown, _drag: unknown, ev?: MouseEvent) => {
+        const abc = el as unknown as { currentTrackWholeNotes?: number | number[]; startChar?: number };
+        // With repeats a note has several positions; use the first one.
+        const whole = Array.isArray(abc.currentTrackWholeNotes) ? abc.currentTrackWholeNotes[0] : abc.currentTrackWholeNotes;
+        const mm = classes.match(/abcjs-mm(\d+)/);
+        if (typeof whole !== 'number' || !mm) return;
+        const shift = !!ev?.shiftKey;
+        clickRef.current({ whole, measure: Number(mm[1]) + 1, startChar: abc.startChar ?? -1, shift });
+      }) as unknown as ClickListener,
+    });
+    let width = DEFAULT_STAFFWIDTH;
+    let [t] = render(width);
+    // abcjs doesn't squeeze a line that holds more than fits (e.g. 7 dense measures
+    // on one line): the overflow is drawn past the right edge and clipped. Widen the
+    // page by however much the content needs and draw again (re-layout can shift
+    // things a little, so check again, a few times at most); the zoom then scales
+    // the whole page to the pane. There is no upper limit: any score fits.
+    for (let tries = 0; tries < 2; tries++) {
+      const svg = root.querySelector('svg');
+      const view = svg?.viewBox?.baseVal;
+      if (!svg || !view?.width) break;
+      const box = svg.getBBox();
+      const right = box.x + box.width;
+      if (right <= view.width + 1) break;
+      width = Math.ceil(width * ((right + 24) / view.width));
+      [t] = render(width);
+    }
+    // abcjs spreads notes to fill the line, so something (a last lyric syllable, a
+    // closing bar line) can still stick out a little. Grow the drawing's visible area
+    // to cover everything, and keep abcjs's aspect-ratio box in step with it.
+    const svg = root.querySelector('svg');
+    const view = svg?.viewBox?.baseVal;
+    if (svg && view?.width) {
+      const box = svg.getBBox();
+      const x = Math.min(view.x, box.x - 4);
+      const y = Math.min(view.y, box.y - 4);
+      const w = Math.max(view.x + view.width, box.x + box.width + 6) - x;
+      const h = Math.max(view.y + view.height, box.y + box.height + 6) - y;
+      if (x < view.x || y < view.y || w > view.width + 0.5 || h > view.height + 0.5) {
+        svg.setAttribute('viewBox', `${x} ${y} ${w} ${h}`);
+        const host = svg.parentElement;
+        if (host?.classList.contains('abcjs-container')) host.style.paddingBottom = `${(h / w) * 100}%`;
+      }
+    }
+    // setUpAudio annotates each note with its position, which makes click-to-play work.
+    t.setUpAudio({});
+    tuneRef.current = t;
+    setTune(t);
+  }, [parsed.abc, score.transpose]);
+
+  const player = () => (playerRef.current ??= new Player());
+
+  const clearHighlight = () => {
+    highlighted.current.forEach((els) => els.forEach((e) => e.classList.remove('playing', 'playing-rest')));
+    highlighted.current.clear();
+  };
+
+  // Stop the sound and the highlighting; keeps the paused position.
+  const halt = useCallback(() => {
+    playerRef.current?.stop();
+    timingRef.current?.stop();
+    clearHighlight();
+    setPlaying(false);
+  }, []);
+
+  // Full stop: the next play starts from the beginning (or the range start).
+  const stop = useCallback(() => {
+    halt();
+    setPausedAt(null);
+  }, [halt]);
+
+  const starts = useMemo(() => (tune ? measureStarts(tune) : [0]), [tune]);
+  const totalMeasures = measureCount(starts);
+  const activeRange =
+    range && totalMeasures > 0
+      ? {
+          from: Math.min(Math.max(1, range.from), totalMeasures),
+          to: Math.min(Math.max(range.from, range.to), totalMeasures),
+        }
+      : null;
+  const rangeWhole = activeRange
+    ? { from: starts[activeRange.from - 1], to: starts[activeRange.to] }
+    : null;
+  // Blue selection band over measures; the clicked start note turns blue
+  // (in edit mode the edit selection colors it instead).
+  useEffect(() => {
+    const root = scoreRef.current;
+    if (!root || !tune) return;
+    drawOverlay(root, activeRange, null);
+    root.querySelectorAll('.legato-caret-note').forEach((el) => el.classList.remove('legato-caret-note'));
+    if (!caret || editing) return;
+    const el = tune.getElementFromChar(caret.startChar) as unknown as { abselem?: { elemset?: SVGElement[] } } | null;
+    el?.abselem?.elemset?.forEach((x) => x.classList.add('legato-caret-note'));
+  }, [tune, activeRange?.from, activeRange?.to, caret, editing]);
+
+  // Voice names on the score open the voice menu.
+  useEffect(() => {
+    const root = scoreRef.current;
+    if (!root) return;
+    const onClick = (e: MouseEvent) => {
+      const el = (e.target as Element | null)?.closest('.abcjs-voice-name');
+      const v = el?.getAttribute('class')?.match(/(?:^|\s)abcjs-v(\d+)/);
+      if (!el || !v) return;
+      e.stopPropagation();
+      const r = el.getBoundingClientRect();
+      setVoiceMenu({ voice: Number(v[1]), left: r.left, top: r.bottom + 6 });
+    };
+    root.addEventListener('click', onClick, true);
+    return () => root.removeEventListener('click', onClick, true);
+  }, []);
+
+  // Fade the voices that are not being heard (others while "只聽這部", or muted ones),
+  // so the eye follows the ear.
+  const silentKey = mix
+    .map((m, i) => ((mix.some((x) => x.solo) && !m.solo) || m.muted ? i : -1))
+    .filter((i) => i >= 0)
+    .join(',');
+  useEffect(() => {
+    const svg = scoreRef.current?.querySelector('svg');
+    if (!svg) return;
+    const silent = new Set(silentKey ? silentKey.split(',').map(Number) : []);
+    for (const el of svg.querySelectorAll('[class*="abcjs-v"]')) {
+      const v = el.getAttribute('class')?.match(/(?:^|\s)abcjs-v(\d+)/);
+      if (v) el.classList.toggle('legato-dim', silent.has(Number(v[1])));
+    }
+  }, [tune, silentKey]);
+
+  // onEnd runs later; read the latest range and loop setting through a ref.
+  const loopRef = useRef({ rangeWhole, loop: loopRange });
+  loopRef.current = { rangeWhole, loop: loopRange };
+  const caretRef = useRef<number | null>(null);
+  caretRef.current = caret?.whole ?? null;
+
+  // Switching scores: stop and reset practice settings.
+  const scoreId = lib.current.scoreId;
+  useEffect(() => {
+    stop();
+    setBpmOverride(null);
+    setPractice([]);
+    setRange(null);
+    setCaret(null);
+    setSel(null);
+    setVoiceMenu(null);
+    undoRef.current = [];
+    redoRef.current = [];
+  }, [scoreId, stop]);
+
+  const play = useCallback(
+    async (fromWhole?: number) => {
+      if (!tune) return;
+      const r = loopRef.current.rangeWhole;
+      const from = fromWhole ?? r?.from ?? caretRef.current ?? 0;
+      // Inside (or before) the practice range: stop at its end.
+      const to = r && from < r.to - 1e-9 ? r.to : undefined;
+      halt();
+      setPausedAt(null);
+      setLoading(true);
+      const qpm = bpm;
+      try {
+        await player().play({
+          tune,
+          mix,
+          tempo: qpm,
+          transpose: score.transpose,
+          writtenOffsets: parsed.writtenOffsets,
+          fromWhole: from,
+          toWhole: to,
+          onEnd: () => {
+            const { rangeWhole: cur, loop } = loopRef.current;
+            if (loop && cur && to !== undefined) {
+              void playRef.current(cur.from);
+              return;
+            }
+            timingRef.current?.stop();
+            clearHighlight();
+            setPlaying(false);
+          },
+        });
+      } catch (err) {
+        setLoading(false);
+        setToast(`載入音色失敗：${(err as Error).message}`);
+        return;
+      }
+      setLoading(false);
+      setPlaying(true);
+
+      const timing = new abcjs.TimingCallbacks(tune, {
+        qpm,
+        eventCallback: (ev) => {
+          if (!ev?.elements) {
+            clearHighlight();
+            return undefined;
+          }
+          // Don't run the highlight past the end of the selection while the audio wraps around.
+          if (to !== undefined && ev.milliseconds >= ((to * 240) / qpm) * 1000 - 5) {
+            clearHighlight();
+            return undefined;
+          }
+          // Each group is one note (or rest) starting now: it replaces what was lit
+          // in its own voice only. Rests light up too, so a resting part can
+          // still see where it is (and count its way to its entry).
+          for (const group of ev.elements) {
+            const first = group[0];
+            if (!first) continue;
+            const v = Number(first.getAttribute('class')?.match(/(?:^|\s)abcjs-v(\d+)/)?.[1] ?? -1);
+            highlighted.current.get(v)?.forEach((e) => e.classList.remove('playing', 'playing-rest'));
+            const cls = first.classList.contains('abcjs-rest') ? 'playing-rest' : 'playing';
+            group.forEach((el) => el.classList.add(cls));
+            highlighted.current.set(v, [...group]);
+          }
+          return undefined;
+        },
+      });
+      timingRef.current = timing;
+      const fromSeconds = (from * 240) / qpm;
+      window.setTimeout(() => timing.start(fromSeconds, 'seconds'), player().leadIn() * 1000);
+    },
+    [tune, mix, bpm, score.transpose, parsed.writtenOffsets, halt],
+  );
+  const playRef = useRef(play);
+  playRef.current = play;
+
+  const pause = () => {
+    const pos = playerRef.current?.position() ?? 0;
+    halt();
+    setPausedAt(pos);
+  };
+
+  // Click: put the caret on the note. Shift+click (or the touch "extend" button):
+  // select whole measures from the caret's measure to the clicked one.
+  clickRef.current = ({ whole, measure, startChar, shift }) => {
+    if (editing && !shift && !extendNext) {
+      const hit = E.abcToSrc(parsed.lineMap, startChar);
+      if (hit) {
+        setSel(hit);
+        preview(hit);
+      }
+    }
+    if ((shift || extendNext) && caret) {
+      const sel = { from: Math.min(caret.measure, measure), to: Math.max(caret.measure, measure) };
+      setRange(sel);
+      setExtendNext(false);
+      loopRef.current = { ...loopRef.current, rangeWhole: { from: starts[sel.from - 1], to: starts[sel.to] } };
+      if (playerRef.current?.playing) void play(starts[sel.from - 1]);
+      return;
+    }
+    setCaret({ whole, measure, startChar });
+    setRange(null);
+    setExtendNext(false);
+    loopRef.current = { ...loopRef.current, rangeWhole: null };
+    setPausedAt(null);
+    if (playerRef.current?.playing) void play(whole);
+  };
+
+  const clearSelection = () => {
+    setRange(null);
+    setExtendNext(false);
+  };
+
+  // ---------- Editing on the staff ----------
+
+  const preview = (at: E.Sel | null, envNow: E.Env = env) => {
+    if (!at || playing) return;
+    const inst = envNow.parsed.score.voices[at.voice]?.instrument ?? 'piano';
+    if (isDrums(inst)) {
+      // Sound every drum on the beat.
+      for (const st of E.stepsOf(envNow, at)) {
+        const d = drumByStep(st);
+        if (d) void player().preview(at.voice, inst, d.gm).catch(() => {});
+      }
+      return;
+    }
+    const midi = E.pitchOf(envNow, at);
+    if (midi === null) return;
+    void player().preview(at.voice, inst, midi + envNow.parsed.score.transpose).catch(() => {});
+  };
+
+  /** Apply an edit: record undo, update the text, select, and sound the note. */
+  const apply = (edit: E.Edit | null, sound: boolean | E.Sel = false, keepPending = false) => {
+    if (!keepPending) setPending(null);
+    if (!edit || edit.src === src) {
+      if (edit) setSel(edit.sel);
+      return;
+    }
+    undoRef.current.push({ src, sel });
+    if (undoRef.current.length > 200) undoRef.current.shift();
+    redoRef.current = [];
+    setSrc(edit.src);
+    setSel(edit.sel);
+    if (sound) {
+      const parsedNext = parseLegato(edit.src);
+      preview(sound === true ? edit.sel : sound, { src: edit.src, parsed: parsedNext, ctx: E.contextOf(parsedNext) });
+    }
+  };
+
+  const undo = () => {
+    const prev = undoRef.current.pop();
+    if (!prev) return;
+    redoRef.current.push({ src, sel });
+    setSrc(prev.src);
+    setSel(prev.sel);
+  };
+  const redo = () => {
+    const next = redoRef.current.pop();
+    if (!next) return;
+    undoRef.current.push({ src, sel });
+    setSrc(next.src);
+    setSel(next.sel);
+  };
+
+  // The selection can go stale when the text is edited directly.
+  const curSel = sel && E.validSel(env, sel) ? sel : null;
+  // A selected note (or chord) has its own length; a rest or the end cursor is
+  // a place to type into, so the toolbar shows and sets the length for new notes.
+  const selKind = curSel && !curSel.after ? E.kindOf(env, curSel) : null;
+  const selIsNote = !!curSel && (selKind === 'note' || selKind === 'chord');
+  // Drum parts have no key signature: edit them with a neutral key.
+  const selDrums = !!curSel && isDrums(score.voices[curSel.voice]?.instrument);
+  const ev: E.Env = selDrums ? { ...env, ctx: { ...env.ctx, key: { alters: [0, 0, 0, 0, 0, 0, 0], doLetter: 0 } } } : env;
+
+  const edit = {
+    // A digit turns the selected note into that note and moves on to the next,
+    // so a melody can be typed straight through; at the end it adds new notes.
+    degree: (n: number) => {
+      if (!curSel) {
+        setToast('先點一個音，或按「＋」新增一個音');
+        return;
+      }
+      // Drum parts: the digit picks a drum (its staff position) instead of a scale degree.
+      const drum = selDrums && n > 0 ? drumByKey(n) : undefined;
+      if (selDrums && n > 0 && !drum) return;
+      const fixed = drum ? drumStep(drum) : undefined;
+      if (curSel.after) {
+        const r = E.insertDegree(ev, curSel, n, inputDur, fixed);
+        apply(r && r.sel ? { ...r, sel: { ...r.sel, after: true } } : r, r?.sel ?? false);
+        return;
+      }
+      apply(E.replaceDegree(ev, curSel, n, inputDur, fixed), { voice: curSel.voice, at: curSel.at });
+    },
+    // Drum parts: add or remove a drum on the selected beat (e.g. kick + hi-hat).
+    layer: (n: number) => {
+      const drum = drumByKey(n);
+      if (!curSel || curSel.after || !drum) return;
+      apply(E.toggleChordStep(ev, curSel, drumStep(drum), inputDur), { voice: curSel.voice, at: curSel.at });
+    },
+    // "+" adds a blank note after the selection (or at the end) and selects it.
+    add: () => {
+      const r = E.insertDegree(ev, curSel && { voice: curSel.voice, at: curSel.at }, 0, inputDur);
+      apply(r);
+      if (r?.sel) setPending(r.sel);
+    },
+    semitone: (dir: 1 | -1) => {
+      if (!curSel) return;
+      if (!selDrums) return apply(E.semitone(ev, curSel, dir), true);
+      // Drum parts: ↑↓ switch to the next / previous drum of the kit.
+      const steps = E.stepsOf(ev, curSel);
+      if (steps.length !== 1) return;
+      const i = DRUMS.findIndex((d) => drumStep(d) === steps[0]);
+      const next = DRUMS[(i + (dir > 0 ? 1 : DRUMS.length - 1)) % DRUMS.length];
+      apply(E.setStep(ev, curSel, drumStep(next)), true);
+    },
+    octave: (dir: 1 | -1) => curSel && !selDrums && apply(E.octave(ev, curSel, dir), true),
+    // Picking a length sets it for new notes and, when a note is selected
+    // (not the "after the end" cursor), changes that note too.
+    duration: (d: number) => {
+      setInputDur(d);
+      if (selIsNote) apply(E.setDuration(ev, curSel, d), false, true);
+    },
+    dot: () => {
+      const base = selIsNote ? (E.durationOf(ev, curSel) ?? inputDur) : inputDur;
+      const dotted = DURATIONS.some((x) => Math.abs(x.value * 1.5 - base) < 1e-9);
+      const d = dotted ? base / 1.5 : base * 1.5;
+      setInputDur(d);
+      if (selIsNote) apply(E.setDuration(ev, curSel, d), false, true);
+    },
+    tie: () => curSel && apply(E.toggleTie(ev, curSel)),
+    decoration: (name: string) => curSel && apply(E.toggleDecoration(ev, curSel, name)),
+    // Delete turns a note into a rest of the same length (the measure keeps its
+    // beats). At the end cursor it removes the last typed note, like Backspace in text.
+    remove: () => {
+      if (!curSel) return;
+      if (curSel.after) apply(E.deleteNote(ev, curSel));
+      else apply(E.clearNote(ev, curSel));
+    },
+    // Backspace keeps deleting backwards, like in text.
+    backspace: () => {
+      if (!curSel) return;
+      if (curSel.after) apply(E.deleteNote(ev, curSel));
+      else apply(E.backspace(ev, curSel));
+    },
+    move: (dir: 1 | -1) => {
+      const next = curSel ? E.step(ev, curSel, dir) : E.lastSel(env);
+      if (next) {
+        setSel(next);
+        preview(next);
+      }
+    },
+    voice: (dir: 1 | -1) => {
+      const next = curSel ? E.otherVoice(ev, curSel, dir) : E.lastSel(env);
+      if (next) {
+        setSel(next);
+        preview(next);
+      }
+    },
+    // A new part (e.g. for an orchestra), filled with rests to line up with the others.
+    addVoice: (id: string) => {
+      const inst = findInstrument(id);
+      if (!inst) return;
+      const names = new Set(score.voices.map((v) => v.name));
+      let name = inst.label.replace(/（.*）/, '');
+      for (let n = 2; names.has(name); n++) name = `${inst.label.replace(/（.*）/, '')} ${n}`;
+      const r = E.addVoice(env, { name, instrument: id, clef: inst.clef, transposition: DEFAULT_TRANSPOSITION[id] });
+      apply(r);
+      setToast(`已新增聲部「${name}」`);
+    },
+    removeVoice: () => curSel && deleteVoice(curSel.voice),
+    undo,
+    redo,
+  };
+
+  /** Delete a whole voice (undoable). */
+  function deleteVoice(i: number) {
+    const v = score.voices[i];
+    if (!v || score.voices.length <= 1) return;
+    apply({ src: removeVoice(src, i), sel: null });
+    setPractice((prev) => withRows(prev).filter((_, j) => j !== i));
+    setConfirmVoice(null);
+    setToast(`已刪除聲部「${v.name}」，按 ⌘Z / Ctrl+Z 可以復原`);
+  }
+
+  const DUR_KEYS: Record<string, number> = { w: 1, h: 1 / 2, q: 1 / 4, e: 1 / 8, s: 1 / 16 };
+
+  /** Handle a key in edit mode; returns true when it was used. */
+  const editKey = (e: KeyboardEvent): boolean => {
+    const mod = e.metaKey || e.ctrlKey;
+    // Drum parts: 1–9 pick a drum, Shift+digit layers it onto the beat.
+    const digit = e.code.match(/^(?:Digit|Numpad)(\d)$/)?.[1];
+    if (selDrums && digit && !mod && !e.altKey) {
+      if (e.shiftKey) edit.layer(Number(digit));
+      else edit.degree(Number(digit));
+      return true;
+    }
+    if (/^[0-7]$/.test(e.key) && !mod && !e.altKey) {
+      edit.degree(Number(e.key));
+      return true;
+    }
+    if ((e.key === '+' || e.key === '=') && !mod && !e.altKey) {
+      edit.add();
+      return true;
+    }
+    switch (e.key) {
+      case 'ArrowUp':
+      case 'ArrowDown': {
+        const dir = e.key === 'ArrowUp' ? 1 : -1;
+        if (e.altKey) edit.voice(dir === 1 ? -1 : 1);
+        else if (mod) edit.octave(dir);
+        else edit.semitone(dir);
+        return true;
+      }
+      case 'ArrowLeft':
+        edit.move(-1);
+        return true;
+      case 'ArrowRight':
+        edit.move(1);
+        return true;
+      case 'Backspace':
+        edit.backspace();
+        return true;
+      case 'Delete':
+        edit.remove();
+        return true;
+      case '.':
+        edit.dot();
+        return true;
+      case '-':
+        edit.tie();
+        return true;
+      case 'Escape':
+        if (curSel) {
+          setSel(null);
+          return true;
+        }
+        return false;
+    }
+    const d = DUR_KEYS[e.key.toLowerCase()];
+    if (d && !mod && !e.altKey) {
+      edit.duration(d);
+      return true;
+    }
+    return false;
+  };
+
+  // Mark the selected note on the staff.
+  useEffect(() => {
+    const root = scoreRef.current;
+    if (!root) return;
+    root
+      .querySelectorAll('.legato-editsel, .legato-pending, .legato-editafter')
+      .forEach((el) => el.classList.remove('legato-editsel', 'legato-pending', 'legato-editafter'));
+    const shown = tuneRef.current;
+    if (!editing || !curSel || !shown) return;
+    const c = E.srcToAbc(parsed.lineMap, curSel.at);
+    if (c === null) return;
+    const el = shown.getElementFromChar(c) as unknown as { abselem?: { elemset?: SVGElement[] } } | null;
+    const set = el?.abselem?.elemset ?? [];
+    const isPending = pending?.voice === curSel.voice && pending.at === curSel.at;
+    const cls = isPending ? 'legato-pending' : curSel.after ? 'legato-editafter' : 'legato-editsel';
+    set.forEach((x) => x.classList.add(cls));
+    // Keep the note visible below the sticky toolbar, scrolling only the score pane,
+    // only when the selection moved to another note, and only as needed.
+    const first = set[0] as Element | undefined;
+    const pane = root.closest('.score-pane');
+    const bar = pane?.querySelector('.score-bar');
+    const key = `${curSel.voice}:${curSel.at}:${curSel.after ? 1 : 0}`;
+    const moved = key !== scrolledFor.current;
+    scrolledFor.current = key;
+    if (moved && first?.isConnected && pane && bar) {
+      const r = first.getBoundingClientRect();
+      const top = bar.getBoundingClientRect().bottom + 12;
+      const bottom = pane.getBoundingClientRect().bottom - 24;
+      if (r.top < top) pane.scrollBy({ top: r.top - top, behavior: 'smooth' });
+      else if (r.bottom > bottom) pane.scrollBy({ top: r.bottom - bottom, behavior: 'smooth' });
+    }
+  }, [tune, editing, curSel?.at, curSel?.voice, curSel?.after, pending, parsed.lineMap]);
+
+  // Entering edit mode selects nothing, so the view stays put; typing without a
+  // selection continues at the end of the first voice.
+  const startEditing = () => setEditing(true);
+
+  // Keyboard: Space plays/pauses, Esc clears the selection, then the caret.
+  const keysRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keysRef.current = (e) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.closest('input, textarea, select, [contenteditable]') || t.closest('[role="dialog"]'))) return;
+    if (settingsOpen || libraryOpen) return;
+    // Undo / redo work in every mode (voice changes from the score menu are undoable too).
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
+      e.preventDefault();
+      if (e.key.toLowerCase() === 'y' || e.shiftKey) redo();
+      else undo();
+      return;
+    }
+    if (editing && editKey(e)) {
+      e.preventDefault();
+      return;
+    }
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (playing) pause();
+      else void play(pausedAt ?? undefined);
+    } else if (e.key === 'Escape') {
+      if (range || extendNext) clearSelection();
+      else if (caret) setCaret(null);
+    }
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keysRef.current(e);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Live mixer changes.
+  useEffect(() => {
+    playerRef.current?.setMix(mix);
+  }, [mix]);
+
+  // Tempo change while playing: continue from the current spot at the new tempo.
+  const bpmRef = useRef(bpm);
+  useEffect(() => {
+    if (bpmRef.current === bpm) return;
+    bpmRef.current = bpm;
+    if (playerRef.current?.playing) void play(playerRef.current.position());
+  }, [bpm, play]);
+
+  useEffect(() => () => stop(), [stop]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(''), 2500);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  const commitBpm = (value: number) => {
+    setBpmDraft(null);
+    if (!Number.isFinite(value)) return;
+    const v = Math.round(Math.max(MIN_BPM, Math.min(MAX_BPM, value)));
+    setBpmOverride(v === score.tempo ? null : v);
+  };
+
+  // Always build one row per voice: the stored list can be empty or short
+  // (it is reset when switching scores), and a missing row means the defaults.
+  const withRows = (prev: Practice[]) => score.voices.map((_, j) => prev[j] ?? DEFAULT_PRACTICE);
+
+  const updatePractice = (i: number, patch: Partial<Practice>) =>
+    setPractice((prev) => withRows(prev).map((p, j) => (j === i ? { ...p, ...patch } : p)));
+
+  const focusVoice = (i: number) =>
+    setPractice((prev) => withRows(prev).map((p, j) => ({ ...p, muted: false, solo: false, volume: j === i ? 1 : 0.2 })));
+
+  const resetMix = () => setPractice(() => score.voices.map(() => DEFAULT_PRACTICE));
+
+  const pickKey = (targetPc: number) => {
+    if (!origKey) return;
+    setSrc((s) => setTranspose(s, transposeTo(origKey.pc, targetPc)));
+  };
+
+  const transposeBy = (d: number) => {
+    const next = Math.max(-12, Math.min(12, score.transpose + d));
+    setSrc((s) => setTranspose(s, next));
+  };
+
+  const pickInstrument = (i: number, id: string) => {
+    const voice = score.voices[i];
+    const oldDefault = DEFAULT_TRANSPOSITION[voice.instrument] ?? 'C';
+    const newDefault = DEFAULT_TRANSPOSITION[id] ?? 'C';
+    setSrc((s) => {
+      let next = setVoiceAttr(s, i, 'instrument', id);
+      // Follow the instrument's usual transposition unless the user picked a different one.
+      if (voice.transposition === oldDefault && newDefault !== oldDefault) {
+        next = setVoiceAttr(next, i, 'in', newDefault === 'C' ? null : newDefault);
+      }
+      return next;
+    });
+  };
+
+  const pickTransposition = (i: number, id: string) =>
+    setSrc((s) => setVoiceAttr(s, i, 'in', id === 'C' ? null : id));
+
+  const copyShare = async () => {
+    const url = shareUrl(src);
+    try {
+      await navigator.clipboard.writeText(url);
+      setToast('分享連結已複製');
+    } catch {
+      window.history.replaceState(null, '', url);
+      setToast('連結已放到網址列，請手動複製');
+    }
+  };
+
+  const hasTransposing = score.voices.some((v) => v.transposition !== 'C');
+
+  const onImport = async (file: File) => {
+    if (importing) return;
+    setImporting(file.name);
+    let outcome: ImportOutcome;
+    try {
+      outcome = await importFile(file);
+    } catch (err) {
+      setImporting(null);
+      setToast((err as Error).message);
+      return;
+    }
+    setImporting(null);
+    setLib((l) => actions.addScore(l, l.current.projectId, outcome.text));
+    setView((v) => (v === 'view' ? 'split' : v));
+    setToast(outcome.message);
+  };
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <button className="icon" onClick={() => setLibraryOpen(true)} aria-label="開啟譜庫" title="譜庫">
+          <MenuIcon />
+        </button>
+        <div className="brand">
+          <span className="name">Legato</span>
+          <span className="doc-title">{scoreTitle(src)}</span>
+        </div>
+        <div className="segmented" role="group" aria-label="畫面模式">
+          {VIEW_MODES.map((m) => (
+            <button
+              key={m.id}
+              className={view === m.id ? 'on' : ''}
+              aria-pressed={view === m.id}
+              onClick={() => setView(m.id)}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+        <div className="controls">
+          <button
+            className="primary"
+            onClick={() => (playing ? pause() : void play(pausedAt ?? undefined))}
+            disabled={loading || !tune}
+          >
+            {loading ? '載入音色…' : playing ? '⏸ 暫停' : pausedAt !== null ? '▶ 繼續' : '▶ 播放'}
+          </button>
+          {(playing || pausedAt !== null) && (
+            <button className="icon" onClick={stop} aria-label="停止" title="停止（回到開頭）">
+              <StopIcon />
+            </button>
+          )}
+          <button className="chip" onClick={() => setSettingsOpen(true)} title="播放與聲部設定">
+            <span>♩ = {bpm}</span>
+            <span className="sep">·</span>
+            <span>{currentKeyName}</span>
+            {activeRange && (
+              <>
+                <span className="sep">·</span>
+                <span>
+                  第 {activeRange.from}–{activeRange.to} 小節{loopRange ? ' 🔁' : ''}
+                </span>
+              </>
+            )}
+          </button>
+          <button
+            className="icon"
+            onClick={() => setTheme(effectiveTheme(theme) === 'dark' ? 'light' : 'dark')}
+            aria-label={effectiveTheme(theme) === 'dark' ? '切換成淺色模式' : '切換成深色模式'}
+            title={effectiveTheme(theme) === 'dark' ? '切換成淺色模式' : '切換成深色模式'}
+          >
+            {effectiveTheme(theme) === 'dark' ? <SunIcon /> : <MoonIcon />}
+          </button>
+          <button className="icon" onClick={() => setSettingsOpen(true)} aria-label="設定" title="設定">
+            <GearIcon />
+          </button>
+        </div>
+      </header>
+
+      <main className={`workspace mode-${view}`}>
+        <section className="editor-pane">
+          <div className="pane-title">文字譜</div>
+          <textarea
+            value={src}
+            onChange={(e) => setSrc(e.target.value)}
+            spellCheck={false}
+            wrap="off"
+            aria-label="文字譜編輯器"
+          />
+          {parsed.errors.length > 0 && (
+            <ul className="errors">
+              {parsed.errors.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="score-pane">
+          <div className="score-bar">
+            {activeRange ? (
+              <div className="selection-bar" role="status">
+                <span className="sel-label">
+                  已選取第 {activeRange.from}
+                  {activeRange.to !== activeRange.from ? `–${activeRange.to}` : ''} 小節
+                </span>
+                <div className="segmented small" role="group" aria-label="播放方式">
+                  <button className={loopRange ? 'on' : ''} aria-pressed={loopRange} onClick={() => setLoopRange(true)}>
+                    🔁 循環播放
+                  </button>
+                  <button className={!loopRange ? 'on' : ''} aria-pressed={!loopRange} onClick={() => setLoopRange(false)}>
+                    播放一次
+                  </button>
+                </div>
+                <button className="toggle" onClick={clearSelection} aria-label="取消選取" title="取消選取（Esc）">
+                  ✕
+                </button>
+              </div>
+            ) : caret && !editing ? (
+              <div className="selection-bar" role="status">
+                <span className="sel-label caret-label">從第 {caret.measure} 小節開始</span>
+                <button
+                  className={extendNext ? 'toggle on' : 'toggle'}
+                  aria-pressed={extendNext}
+                  onClick={() => setExtendNext((v) => !v)}
+                  title="接著點另一個音，選取一段範圍（也可以按住 Shift 點）"
+                >
+                  {extendNext ? '點結束的音…' : '選取範圍'}
+                </button>
+                <button className="toggle" onClick={() => setCaret(null)} aria-label="清除起點" title="清除起點（Esc）">
+                  ✕
+                </button>
+              </div>
+            ) : (
+              !editing && <p className="hint">點一個音設定起點，按住 Shift 再點另一個音選取一段。空白鍵播放／暫停。</p>
+            )}
+            {!editing && (
+              <button className="toggle edit-toggle" onClick={startEditing} title="在譜上直接輸入與修改音符">
+                ✎ 編輯譜面
+              </button>
+            )}
+            {editing && (
+              <EditToolbar
+                edit={edit}
+                inputDur={selIsNote ? (E.durationOf(env, curSel) ?? inputDur) : inputDur}
+                decorations={E.decorations(env, curSel)}
+                status={
+                  curSel
+                    ? `${score.voices[curSel.voice]?.name ?? ''} · 第 ${E.measureOf(env, curSel)} 小節${
+                        pending?.at === curSel.at && pending.voice === curSel.voice
+                          ? ' · 新的音：按數字決定音高'
+                          : curSel.after
+                            ? ' · 最後面：按數字繼續往後寫'
+                            : ''
+                      }`
+                    : '點一個音來修改，或按「＋」在最後面新增'
+                }
+                canUndo={undoRef.current.length > 0}
+                canRedo={redoRef.current.length > 0}
+                drums={selDrums}
+                keyLabel={
+                  // Digits are scale degrees of the part as written, so name the key the
+                  // selected voice reads in (a B♭ trumpet in a C-major piece reads D major).
+                  origKey && curSel
+                    ? keyName(origKey.pc + score.transpose + (parsed.writtenOffsets[curSel.voice] ?? 0), origKey.minor)
+                    : currentKeyName
+                }
+                voiceName={curSel && score.voices.length > 1 ? score.voices[curSel.voice]?.name : undefined}
+                onDone={() => setEditing(false)}
+              />
+            )}
+          </div>
+          {/* Floating zoom control, bottom-right of the score. */}
+          <div className="zoom floating" role="group" aria-label="縮放">
+            <button onClick={() => setZoom((z) => stepZoom(z, -1))} disabled={zoom <= ZOOM_STEPS[0]} aria-label="縮小" title="縮小">
+              −
+            </button>
+            <button className="zoom-level" onClick={() => setZoom(1)} title="回到 100%">
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              onClick={() => setZoom((z) => stepZoom(z, 1))}
+              disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
+              aria-label="放大"
+              title="放大"
+            >
+              +
+            </button>
+          </div>
+          {/* abcjs rewrites the style of the element it renders into, so zoom goes on a wrapper. */}
+          <div className="score" style={{ width: `${zoom * (narrow ? 1 : PANE_FRACTION_AT_100) * 100}%` }}>
+            <div ref={scoreRef} />
+          </div>
+        </section>
+      </main>
+
+      {voiceMenu && score.voices[voiceMenu.voice] && (
+        <VoiceMenu
+          key={`${voiceMenu.voice}:${score.voices[voiceMenu.voice].name}`}
+          at={{ left: voiceMenu.left, top: voiceMenu.top }}
+          name={score.voices[voiceMenu.voice].name}
+          instrument={score.voices[voiceMenu.voice].instrument}
+          solo={(practice[voiceMenu.voice] ?? DEFAULT_PRACTICE).solo}
+          muted={(practice[voiceMenu.voice] ?? DEFAULT_PRACTICE).muted}
+          canDelete={score.voices.length > 1}
+          onDuplicate={() => {
+            const i = voiceMenu.voice;
+            const base = score.voices[i].name.replace(/\s+\d+$/, '');
+            const names = new Set(score.voices.map((v) => v.name));
+            let n = 2;
+            while (names.has(`${base} ${n}`)) n++;
+            const name = `${base} ${n}`;
+            const next = duplicateVoice(src, i, name);
+            // Select the copy's first note so editing can start right away.
+            const parsedNext = parseLegato(next);
+            const first = E.voiceTokens(parsedNext, i + 1, E.contextOf(parsedNext)).find(E.isMusic);
+            apply({ src: next, sel: first ? { voice: i + 1, at: first.abs } : null });
+            setPractice((prev) => {
+              const rows = withRows(prev);
+              rows.splice(i + 1, 0, rows[i] ?? DEFAULT_PRACTICE);
+              return rows;
+            });
+            setVoiceMenu(null);
+            setToast(`已複製成「${name}」${editing ? '' : '，按「編輯譜面」就能修改'}`);
+          }}
+          canUp={voiceMenu.voice > 0}
+          canDown={voiceMenu.voice < score.voices.length - 1}
+          onMove={(dir) => {
+            const i = voiceMenu.voice;
+            const j = i + dir;
+            apply({ src: moveVoice(src, i, dir), sel: null });
+            setPractice((prev) => {
+              const rows = withRows(prev);
+              [rows[i], rows[j]] = [rows[j], rows[i]];
+              return rows;
+            });
+            // Follow the voice to its new place on the score.
+            requestAnimationFrame(() => {
+              const el = scoreRef.current?.querySelector(`.abcjs-voice-name.abcjs-v${j}`);
+              const r = el?.getBoundingClientRect();
+              setVoiceMenu(r ? { voice: j, left: r.left, top: r.bottom + 6 } : { ...voiceMenu, voice: j });
+            });
+          }}
+          onRename={(name) => apply({ src: renameVoice(src, voiceMenu.voice, name), sel: curSel })}
+          onInstrument={(id) => pickInstrument(voiceMenu.voice, id)}
+          transposition={score.voices[voiceMenu.voice].transposition}
+          onTransposition={(id) => pickTransposition(voiceMenu.voice, id)}
+          onSolo={() => updatePractice(voiceMenu.voice, { solo: !(practice[voiceMenu.voice] ?? DEFAULT_PRACTICE).solo })}
+          onMute={() => updatePractice(voiceMenu.voice, { muted: !(practice[voiceMenu.voice] ?? DEFAULT_PRACTICE).muted })}
+          onDelete={() => {
+            deleteVoice(voiceMenu.voice);
+            setVoiceMenu(null);
+          }}
+          onClose={() => setVoiceMenu(null)}
+        />
+      )}
+
+      <LibraryDrawer open={libraryOpen} onClose={() => setLibraryOpen(false)} lib={lib}
+        setLib={setLib}
+        onCreate={() => setView((v) => (v === 'view' ? 'split' : v))}
+        onImport={(f) => void onImport(f)}
+        importing={importing !== null}
+        onExternalAi={() => setExternalOpen(true)}
+      />
+
+      <ExternalAi
+        open={externalOpen}
+        onClose={() => setExternalOpen(false)}
+        onCreate={(text, message) => {
+          setLib((l) => actions.addScore(l, l.current.projectId, text));
+          setView((v) => (v === 'view' ? 'split' : v));
+          setToast(message);
+        }}
+      />
+
+      {importing && (
+        <div className="busy" role="status">
+          <span className="spinner" aria-hidden />
+          正在辨識《{importing}》，通常需要 1 到 3 分鐘…
+        </div>
+      )}
+
+      <Drawer side="right" open={settingsOpen} onClose={() => setSettingsOpen(false)} title="設定">
+        <section className="setting-group">
+          <h3>速度</h3>
+          <div className="tempo">
+            <button onClick={() => commitBpm(bpm - 4)} aria-label="慢一點">−</button>
+            <label>
+              <span className="tempo-note">♩ =</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={MIN_BPM}
+                max={MAX_BPM}
+                value={bpmDraft ?? String(bpm)}
+                onChange={(e) => setBpmDraft(e.target.value)}
+                onBlur={() => bpmDraft !== null && commitBpm(Number(bpmDraft))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                  if (e.key === 'Escape') setBpmDraft(null);
+                }}
+                aria-label="練習速度（每分鐘四分音符數）"
+              />
+            </label>
+            <button onClick={() => commitBpm(bpm + 4)} aria-label="快一點">+</button>
+            {bpmOverride !== null && (
+              <button className="link" onClick={() => setBpmOverride(null)}>
+                原速 {score.tempo}
+              </button>
+            )}
+          </div>
+          <p className="setting-note">只影響練習播放，不會改到譜上的速度。</p>
+        </section>
+
+        <section className="setting-group">
+          <h3>調性</h3>
+          <div className="transpose">
+            <button onClick={() => transposeBy(-1)} aria-label="降半音">♭</button>
+            {origKey ? (
+              <select
+                value={(((origKey.pc + score.transpose) % 12) + 12) % 12}
+                onChange={(e) => pickKey(Number(e.target.value))}
+                aria-label="選擇調性"
+              >
+                {keyOptions(origKey.minor).map((k) => (
+                  <option key={k.pc} value={k.pc}>
+                    {k.label}
+                    {k.pc === origKey.pc ? '（原調）' : ''}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span>{score.key}</span>
+            )}
+            <button onClick={() => transposeBy(1)} aria-label="升半音">♯</button>
+            {score.transpose !== 0 && (
+              <small title="跟原調相差的半音數">
+                {score.transpose > 0 ? '+' : ''}
+                {score.transpose}
+              </small>
+            )}
+          </div>
+          <p className="setting-note">轉調會寫進譜裡（transpose），分享出去的連結也會是新的調。</p>
+        </section>
+
+        <section className="setting-group">
+          <h3>外觀</h3>
+          <div className="segmented" role="group" aria-label="外觀">
+            {THEME_OPTIONS.map((o) => (
+              <button
+                key={o.id}
+                className={theme === o.id ? 'on' : ''}
+                aria-pressed={theme === o.id}
+                onClick={() => setTheme(o.id)}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <p className="setting-note">「自動」會跟著系統的深色／淺色設定。</p>
+        </section>
+
+        <section className="setting-group">
+          <h3>小節數</h3>
+          <div className="segmented" role="group" aria-label="小節數">
+            {BAR_OPTIONS.map((o) => (
+              <button
+                key={o.id}
+                className={barNumbers === o.id ? 'on' : ''}
+                aria-pressed={barNumbers === o.id}
+                onClick={() => setBarNumbers(o.id)}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="setting-group">
+          <div className="group-head">
+            <h3>聲部</h3>
+            <button className="link" onClick={resetMix}>音量全部還原</button>
+          </div>
+          {hasTransposing && (
+            <label className="check">
+              <input type="checkbox" checked={concert} onChange={(e) => setConcert(e.target.checked)} />
+              譜面顯示實際音高（指揮總譜）
+            </label>
+          )}
+          {score.voices.map((v, i) => {
+            const p = practice[i] ?? DEFAULT_PRACTICE;
+            return (
+              <div className="voice-card" key={i}>
+                <div className="voice-head">
+                  <div className="voice-name">{v.name}</div>
+                  {score.voices.length > 1 && (
+                    <button
+                      className={confirmVoice === i ? 'link-danger confirm' : 'link-danger'}
+                      onClick={() => (confirmVoice === i ? deleteVoice(i) : setConfirmVoice(i))}
+                      onBlur={() => setConfirmVoice((c) => (c === i ? null : c))}
+                      title="刪除這個聲部（可以復原）"
+                    >
+                      {confirmVoice === i ? '確定刪除？' : '刪除聲部'}
+                    </button>
+                  )}
+                </div>
+                <div className="voice-fields">
+                  <label>
+                    樂器
+                    <select value={v.instrument} onChange={(e) => pickInstrument(i, e.target.value)}>
+                      {instrumentGroups().map(([group, list]) => (
+                        <optgroup key={group} label={group}>
+                          {list.map((inst) => (
+                            <option key={inst.id} value={inst.id}>{inst.label}</option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    樂器調
+                    <select value={v.transposition} onChange={(e) => pickTransposition(i, e.target.value)}>
+                      {TRANSPOSITIONS.map((t) => (
+                        <option key={t.id} value={t.id}>{t.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className="voice-mix">
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={p.volume}
+                    onChange={(e) => updatePractice(i, { volume: Number(e.target.value) })}
+                    aria-label={`${v.name} 音量`}
+                  />
+                  <button
+                    className={p.solo ? 'toggle on' : 'toggle'}
+                    onClick={() => updatePractice(i, { solo: !p.solo })}
+                    title="只聽這個聲部，其他聲部先關掉（可以同時選好幾部）"
+                  >
+                    只聽這部
+                  </button>
+                  <button
+                    className={p.muted ? 'toggle on' : 'toggle'}
+                    onClick={() => updatePractice(i, { muted: !p.muted })}
+                    title="關掉這個聲部"
+                  >
+                    靜音
+                  </button>
+                  <button className="toggle" onClick={() => focusVoice(i)} title="這個聲部大聲，其他聲部變小聲">
+                    加強這部
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+
+        <section className="setting-group">
+          <h3>分享</h3>
+          <button onClick={copyShare}>複製分享連結</button>
+          <p className="setting-note">整份譜會放在連結裡，對方打開後會加到他的譜庫。</p>
+        </section>
+
+        <section className="setting-group about">
+          <h3>關於與聯絡</h3>
+          <p className="setting-note">
+            Legato：用文字寫譜、看五線譜、分聲部練習。由 {CONTACT_NAME} 製作；有問題、建議或想合作，歡迎來信：
+          </p>
+          <a className="contact" href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Legato 意見回饋')}`}>
+            ✉ {CONTACT_EMAIL}
+          </a>
+        </section>
+      </Drawer>
+
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}

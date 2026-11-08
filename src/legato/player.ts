@@ -1,0 +1,228 @@
+// Multi-voice player: one GainNode per voice so volume/mute/solo change live.
+import type { TuneObject } from 'abcjs';
+import { DrumMachine, Soundfont } from 'smplr';
+import { isDrums, sampleForGm } from './drums';
+import { DEFAULT_INSTRUMENT, findInstrument } from './instruments';
+import { findLoop } from './loop';
+
+// Sustained instruments need their ~3 s samples looped for long notes.
+// These have published loop points (goldst.dev) that smplr loads itself:
+const PUBLISHED_LOOPS = new Set([
+  'violin', 'viola', 'cello', 'contrabass', 'church_organ', 'flute', 'trumpet',
+  'xylophone', 'marimba', 'glockenspiel', 'vibraphone',
+]);
+// These don't, so we compute loop points from the decoded samples:
+const COMPUTED_LOOPS = new Set([
+  'choir_aahs', 'voice_oohs', 'string_ensemble_1', 'clarinet',
+  'oboe', 'bassoon', 'alto_sax', 'tenor_sax', 'french_horn', 'trombone', 'tuba',
+]);
+
+type Loop = [number, number] | null;
+
+/** smplr keeps decoded samples on a private player; reach them for loop analysis. */
+function sampleBuffer(font: Soundfont, midi: number): AudioBuffer | undefined {
+  const region = font.group.regions.find((r) => r.midiPitch === midi);
+  const buffers = (font as unknown as { player?: { buffers?: Record<string, AudioBuffer | undefined> } }).player
+    ?.buffers;
+  return region?.sampleName ? buffers?.[region.sampleName] : undefined;
+}
+
+export interface VoiceMix {
+  instrument: string;
+  volume: number; // 0..1
+  muted: boolean;
+  solo: boolean;
+}
+
+interface NoteEvent {
+  pitch: number;
+  start: number; // whole notes
+  duration: number; // whole notes
+  volume: number; // 0..127
+}
+
+const LEAD_IN = 0.15; // seconds between pressing play and the first note
+
+export class Player {
+  private ctx: AudioContext | null = null;
+  private gains: GainNode[] = [];
+  private fonts = new Map<string, Promise<Soundfont | DrumMachine>>();
+  private loops = new WeakMap<Soundfont, Map<number, Loop>>();
+  private active: (Soundfont | DrumMachine)[] = [];
+  private endTimer: number | undefined;
+  private startedAt = 0;
+  private secPerWhole = 1;
+  private offsetWhole = 0;
+  playing = false;
+
+  private context(): AudioContext {
+    if (!this.ctx) this.ctx = new AudioContext();
+    return this.ctx;
+  }
+
+  /** Load (and cache) the soundfont for a voice; one instance per voice + instrument. */
+  private font(voice: number, instrument: string): Promise<Soundfont | DrumMachine> {
+    const ctx = this.context();
+    const key = `${voice}:${instrument}`;
+    let p = this.fonts.get(key);
+    if (!p && isDrums(instrument)) {
+      // Drum kit: LinnDrum (LM-2) samples, played by General MIDI drum number.
+      p = new DrumMachine(ctx, { instrument: 'LM-2', destination: this.gain(voice) }).load;
+      p.catch(() => this.fonts.delete(key));
+      this.fonts.set(key, p);
+    }
+    if (!p) {
+      const sf = findInstrument(instrument)?.sf ?? findInstrument(DEFAULT_INSTRUMENT)!.sf;
+      const load = new Soundfont(ctx, {
+        instrument: sf,
+        destination: this.gain(voice),
+        loadLoopData: PUBLISHED_LOOPS.has(sf),
+      }).load;
+      p = COMPUTED_LOOPS.has(sf) ? load.then((f) => (this.loops.set(f, new Map()), f)) : load;
+      p.catch(() => this.fonts.delete(key));
+      this.fonts.set(key, p);
+    }
+    return p;
+  }
+
+  /** Computed loop points for one note of a sustained instrument (cached). */
+  private loopFor(font: Soundfont, midi: number): Loop {
+    const cache = this.loops.get(font);
+    if (!cache) return null;
+    if (!cache.has(midi)) {
+      const buf = sampleBuffer(font, midi);
+      cache.set(midi, buf ? findLoop(buf) : null);
+    }
+    return cache.get(midi) ?? null;
+  }
+
+  private gain(voice: number): GainNode {
+    const ctx = this.context();
+    while (this.gains.length <= voice) {
+      const g = ctx.createGain();
+      g.connect(ctx.destination);
+      this.gains.push(g);
+    }
+    return this.gains[voice];
+  }
+
+  /** Preload instruments so the first play does not stall. */
+  preload(mix: VoiceMix[]): Promise<unknown> {
+    return Promise.all(mix.map((m, i) => this.font(i, m.instrument)));
+  }
+
+  setMix(mix: VoiceMix[]) {
+    const anySolo = mix.some((m) => m.solo);
+    mix.forEach((m, i) => {
+      const audible = !m.muted && (!anySolo || m.solo);
+      const g = this.gain(i);
+      g.gain.setTargetAtTime(audible ? m.volume : 0, this.context().currentTime, 0.02);
+    });
+  }
+
+  /**
+   * Play `tune` starting `fromWhole` whole notes in.
+   * Resolves once all instruments are loaded and notes are scheduled.
+   */
+  async play(opts: {
+    tune: TuneObject;
+    mix: VoiceMix[];
+    tempo: number; // quarter notes per minute, already multiplied by speed
+    transpose: number;
+    /** Per track: semitones the written part is above concert pitch. */
+    writtenOffsets?: number[];
+    fromWhole?: number;
+    /** Stop here (whole notes); defaults to the end of the piece. */
+    toWhole?: number;
+    onEnd: () => void;
+  }) {
+    this.stop();
+    const ctx = this.context();
+    if (ctx.state === 'suspended') await ctx.resume();
+
+    const audio = opts.tune.setUpAudio({});
+    const tracks: NoteEvent[][] = audio.tracks.map((t) =>
+      (t as unknown as Array<Record<string, number | string>>)
+        .filter((e) => e.cmd === 'note')
+        .map((e) => ({
+          pitch: Number(e.pitch),
+          start: Number(e.start),
+          duration: Number(e.duration),
+          volume: Number(e.volume),
+        })),
+    );
+
+    const fonts = await Promise.all(opts.mix.map((m, i) => this.font(i, m.instrument)));
+    this.setMix(opts.mix);
+
+    this.secPerWhole = 240 / opts.tempo;
+    this.offsetWhole = opts.fromWhole ?? 0;
+    const endWhole = Math.min(opts.toWhole ?? Infinity, audio.totalDuration);
+    this.startedAt = ctx.currentTime + LEAD_IN;
+    this.active = fonts;
+
+    tracks.forEach((notes, i) => {
+      const font = fonts[i];
+      if (!font) return;
+      const shift = opts.transpose - (opts.writtenOffsets?.[i] ?? 0);
+      if (font instanceof DrumMachine) {
+        // Drum tracks carry General MIDI drum numbers: never transposed, no lengths.
+        for (const n of notes) {
+          if (n.start < this.offsetWhole - 1e-9 || n.start >= endWhole - 1e-9) continue;
+          const time = this.startedAt + (n.start - this.offsetWhole) * this.secPerWhole;
+          font.start({ note: sampleForGm(n.pitch), velocity: n.volume, time });
+        }
+        return;
+      }
+      for (const n of notes) {
+        if (n.start + n.duration <= this.offsetWhole || n.start >= endWhole - 1e-9) continue;
+        const startWhole = Math.max(n.start, this.offsetWhole);
+        const stopWhole = Math.min(n.start + n.duration, endWhole);
+        const time = this.startedAt + (startWhole - this.offsetWhole) * this.secPerWhole;
+        const note = n.pitch + shift;
+        const loop = this.loopFor(font, note);
+        font.start({
+          note,
+          velocity: n.volume,
+          time,
+          duration: (stopWhole - startWhole) * this.secPerWhole * 0.95,
+          ...(loop ? { loop: true, loopStart: loop[0], loopEnd: loop[1] } : {}),
+        });
+      }
+    });
+
+    this.playing = true;
+    const remaining = (endWhole - this.offsetWhole) * this.secPerWhole;
+    this.endTimer = window.setTimeout(() => {
+      this.playing = false;
+      opts.onEnd();
+    }, (LEAD_IN + remaining) * 1000 + 50);
+  }
+
+  /** Sound one note briefly (while typing notes on the staff). */
+  async preview(voice: number, instrument: string, midi: number) {
+    const ctx = this.context();
+    if (ctx.state === 'suspended') await ctx.resume();
+    const font = await this.font(voice, instrument);
+    if (font instanceof DrumMachine) font.start({ note: sampleForGm(midi), velocity: 90, time: ctx.currentTime });
+    else font.start({ note: midi, velocity: 90, time: ctx.currentTime, duration: 0.45 });
+  }
+
+  /** Current playback position in whole notes. */
+  position(): number {
+    if (!this.playing || !this.ctx) return this.offsetWhole;
+    return this.offsetWhole + Math.max(0, this.ctx.currentTime - this.startedAt) / this.secPerWhole;
+  }
+
+  /** Seconds from now until the first note sounds. */
+  leadIn(): number {
+    return this.ctx ? Math.max(0, this.startedAt - this.ctx.currentTime) : 0;
+  }
+
+  stop() {
+    window.clearTimeout(this.endTimer);
+    for (const f of this.active) f.stop({});
+    this.active = [];
+    this.playing = false;
+  }
+}

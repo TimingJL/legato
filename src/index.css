@@ -1,0 +1,102 @@
+:root {
+  --bg: #fbfaf7;
+  --surface: #ffffff;
+  --paper: #fffdf8;
+  --text: #1f1d1a;
+  --ink: #1f1d1a;
+  --muted: #6f6a62;
+  --line: #e5e1d8;
+  --accent: #28c8c8;
+  --accent-ink: #0d7373;
+  --accent-soft: #dff6f6;
+  --on-accent: #042f2f;
+  --danger: #b3261e;
+  --select: rgba(37, 99, 235, 0.14);
+  --select-strong: #2563eb;
+  --playing: var(--accent);
+  --toolbar: #eaf3f3;
+  --hover: rgba(0, 0, 0, 0.06);
+  --tip-bg: #1f2b2b;
+  --tip-text: #f4f7f7;
+  color-scheme: light;
+}
+
+/* Dark: follow the system unless the user picked light; or when the user picked dark. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #171614;
+    --surface: #1f1e1b;
+    --paper: #1b1a18;
+    --text: #ece8e1;
+    --ink: #ece8e1;
+    --muted: #a19b91;
+    --line: #34312c;
+    --accent: #28c8c8;
+    --accent-ink: #28c8c8;
+    --accent-soft: #12302f;
+    --on-accent: #042f2f;
+    --danger: #f2b8b5;
+    --select: rgba(96, 165, 250, 0.22);
+    --select-strong: #60a5fa;
+    --playing: var(--accent);
+    --toolbar: #242b2a;
+    --hover: rgba(255, 255, 255, 0.08);
+    --tip-bg: #e6eeee;
+    --tip-text: #142020;
+    color-scheme: dark;
+  }
+}
+:root[data-theme='dark'] {
+  --bg: #171614;
+  --surface: #1f1e1b;
+  --paper: #1b1a18;
+  --text: #ece8e1;
+  --ink: #ece8e1;
+  --muted: #a19b91;
+  --line: #34312c;
+  --accent: #28c8c8;
+  --accent-ink: #28c8c8;
+  --accent-soft: #12302f;
+  --on-accent: #042f2f;
+  --danger: #f2b8b5;
+  --select: rgba(96, 165, 250, 0.22);
+  --select-strong: #60a5fa;
+  --playing: var(--accent);
+  --toolbar: #242b2a;
+  --hover: rgba(255, 255, 255, 0.08);
+  --tip-bg: #e6eeee;
+  --tip-text: #142020;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  accent-color: var(--accent);
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Noto Sans TC', -apple-system, 'PingFang TC', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Fast tooltip (src/legato/tooltip.ts). */
+.legato-tip {
+  position: fixed;
+  z-index: 1000;
+  max-width: 260px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--tip-bg);
+  color: var(--tip-text);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.08s;
+}
+.legato-tip.show {
+  opacity: 1;
+}

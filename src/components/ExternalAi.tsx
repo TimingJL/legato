@@ -1,0 +1,155 @@
+// Convert a photo or PDF with the person's own AI chat (ChatGPT, Gemini,
+// Claude): copy our transcription prompt, open the chat, then paste the reply
+// back here. Costs us nothing and needs no API key. The chat sites don't let
+// another page attach files, so the person drags the file in themselves.
+import { useState } from 'react';
+import { Drawer } from './Drawer';
+import { NUDGE, SCOPES, extractScore, externalPrompt, type Scope } from '../legato/prompt';
+import { checkScore } from '../legato/validate';
+import { parseLegato } from '../legato/format';
+import { withIssueNotes } from '../legato/importer';
+
+const CHATS = [
+  { name: 'ChatGPT', url: 'https://chatgpt.com/' },
+  { name: 'Gemini', url: 'https://gemini.google.com/app' },
+  { name: 'Claude', url: 'https://claude.ai/new' },
+];
+
+export function ExternalAi(props: {
+  open: boolean;
+  onClose: () => void;
+  /** Add the converted score to the library. */
+  onCreate: (text: string, message: string) => void;
+}) {
+  const [copied, setCopied] = useState<string | null>(null);
+  const [reply, setReply] = useState('');
+  const [error, setError] = useState('');
+  const [scope, setScope] = useState<Scope>('all');
+  const [pages, setPages] = useState('');
+  const [nudged, setNudged] = useState(false);
+  const prompt = externalPrompt(scope, pages);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const openChat = async (chat: (typeof CHATS)[number]) => {
+    const ok = await copy();
+    setCopied(ok ? chat.name : null);
+    if (!ok) setError('瀏覽器不讓我複製，請按「只複製提示詞」再試一次。');
+    window.open(chat.url, '_blank', 'noopener');
+  };
+
+  const create = () => {
+    const text = extractScore(reply);
+    const { score } = parseLegato(text);
+    if (!score.voices.length) {
+      setError('這段回覆裡找不到譜（沒有「## 聲部」）。請確認貼上的是 AI 的完整回覆。');
+      return;
+    }
+    const issues = checkScore(text);
+    props.onCreate(
+      withIssueNotes(text, issues, 'AI 轉換：下列地方需要對照原譜確認'),
+      issues.length ? `已建立，有 ${issues.length} 個地方需要確認` : '已建立',
+    );
+    setReply('');
+    setError('');
+    setCopied(null);
+    props.onClose();
+  };
+
+  return (
+    <Drawer side="right" open={props.open} onClose={props.onClose} title="用 AI 把照片轉成譜">
+      <ol className="ext-steps">
+        <li>
+          <h3>要轉哪些部分</h3>
+          <p className="setting-note">大型的譜（管弦樂、很多頁）建議先只轉人聲，或一次轉一頁，AI 比較轉得準。</p>
+          <div className="ext-chats">
+            {SCOPES.map((s) => (
+              <button key={s.id} className={scope === s.id ? 'toggle on' : 'toggle'} aria-pressed={scope === s.id} onClick={() => setScope(s.id)}>
+                {s.label}
+              </button>
+            ))}
+          </div>
+          <label className="ext-pages">
+            只轉第
+            <input value={pages} onChange={(e) => setPages(e.target.value)} placeholder="全部" inputMode="numeric" />
+            頁（例如 1 或 1-2，空白是全部）
+          </label>
+        </li>
+        <li>
+          <h3>選一個 AI</h3>
+          <p className="setting-note">按下去會複製轉換用的提示詞，並在新分頁打開它（用你自己的帳號，不另外收費）。</p>
+          <div className="ext-chats">
+            {CHATS.map((c) => (
+              <button key={c.name} className={copied === c.name ? 'toggle on' : 'toggle'} onClick={() => void openChat(c)}>
+                {c.name} ↗
+              </button>
+            ))}
+          </div>
+          <button
+            className="link-like"
+            onClick={async () => {
+              const ok = await copy();
+              setCopied(ok ? '提示詞' : null);
+            }}
+          >
+            只複製提示詞
+          </button>
+          {copied && <p className="ext-ok">✓ 已複製提示詞</p>}
+          <details className="ext-preview">
+            <summary>預覽提示詞（{prompt.length.toLocaleString()} 字）</summary>
+            <pre>{prompt}</pre>
+          </details>
+        </li>
+        <li>
+          <h3>在 AI 那邊</h3>
+          <p>
+            把樂譜的<b>照片或 PDF 拖進對話框</b>，再按 <kbd>⌘V</kbd>／<kbd>Ctrl+V</kbd> 貼上提示詞，送出。
+          </p>
+          <p className="setting-note">
+            如果 AI 只回了說明、沒有給譜，回它這句：
+            <button
+              className="link-like"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(NUDGE);
+                  setNudged(true);
+                } catch {
+                  setNudged(false);
+                }
+              }}
+            >
+              {nudged ? '✓ 已複製' : '複製追問'}
+            </button>
+          </p>
+          <p className="ext-nudge">「{NUDGE}」</p>
+          <p className="setting-note">照片會傳給你選的 AI 服務；有版權的樂譜請自行斟酌。</p>
+        </li>
+        <li>
+          <h3>貼上 AI 的回覆</h3>
+          <p className="setting-note">按 AI 回覆下面的「複製」按鈕，整段貼上就好；前後的說明文字會自動去掉，ABC 會自動轉成文字譜。</p>
+          <textarea
+            className="ext-reply"
+            value={reply}
+            onChange={(e) => {
+              setReply(e.target.value);
+              setError('');
+            }}
+            placeholder={'```abc\nX:1\nT:曲名\nM:3/4\nK:C\n…\n```'}
+            spellCheck={false}
+          />
+          {error && <p className="ext-error">{error}</p>}
+          <button className="primary ext-create" disabled={!reply.trim()} onClick={create}>
+            建立譜
+          </button>
+        </li>
+      </ol>
+    </Drawer>
+  );
+}
