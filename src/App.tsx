@@ -41,7 +41,8 @@ interface Practice {
 const DEFAULT_PRACTICE: Practice = { volume: 0.8, muted: false, solo: false };
 
 type ViewMode = 'edit' | 'split' | 'view';
-const VIEW_KEY = 'legato:view';
+// v2: the default became the staff-only view; a fresh key lets everyone start there once.
+const VIEW_KEY = 'legato:view-v2';
 const VIEW_MODES: { id: ViewMode; label: string }[] = [
   { id: 'edit', label: '文字譜' },
   { id: 'split', label: '雙欄' },
@@ -114,7 +115,7 @@ function initialView(): ViewMode {
   } catch {
     /* storage unavailable */
   }
-  return 'split';
+  return 'view';
 }
 
 export default function App() {
