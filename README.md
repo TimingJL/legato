@@ -75,8 +75,14 @@
 ### 其他
 
 - **分享**：⚙ 設定 →「複製分享連結」，整份譜都在連結裡，對方打開就會加進他的譜庫。
+- **下載檔案**：⚙ 設定 →「⬇ 下載檔案」，或譜庫裡每份譜旁的 ⬇，存成 `.legato.txt`，可以離線保存、用 LINE 或 Email 轉傳；對方用「⬆ 匯入檔案」就能加進譜庫。手機（和支援的電腦瀏覽器）上還有「↗ 分享檔案」，直接開系統的分享選單。
 - **譜庫**：專案 → 譜，可以新增、複製、改名、刪除，存在這個瀏覽器的 localStorage。
 - **深色模式**、**手機版**、縮放（右下角）、小節數顯示方式。
+
+<p>
+  <img src="docs/screenshots/download.png" alt="在設定裡下載檔案或複製分享連結" width="49%">
+  <img src="docs/screenshots/library.png" alt="譜庫：下載任一份譜、匯入收到的檔案" width="49%">
+</p>
 
 <p>
   <img src="docs/screenshots/dark.png" alt="深色模式" width="66%">

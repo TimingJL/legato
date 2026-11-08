@@ -1255,3 +1255,10 @@ a.contact {
 a.contact:hover {
   text-decoration: underline;
 }
+
+.share-file {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}

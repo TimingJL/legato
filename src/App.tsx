@@ -3,6 +3,7 @@ import abcjs, { type ClickListener, type TuneObject } from 'abcjs';
 import { duplicateVoice, moveVoice, parseLegato, removeVoice, renameVoice, setTranspose, setVoiceAttr, type BarNumbers } from './legato/format';
 import { VoiceMenu } from './components/VoiceMenu';
 import { ExternalAi } from './components/ExternalAi';
+import { canShareFile, downloadScore, shareScoreFile } from './legato/download';
 import { DRUMS, drumByKey, drumByStep, drumStep, isDrums } from './legato/drums';
 import { GearIcon, MenuIcon, MoonIcon, StopIcon, SunIcon } from './components/Icons';
 import { findInstrument, instrumentGroups } from './legato/instruments';
@@ -1395,6 +1396,17 @@ export default function App() {
           <h3>分享</h3>
           <button onClick={copyShare}>複製分享連結</button>
           <p className="setting-note">整份譜會放在連結裡，對方打開後會加到他的譜庫。</p>
+          <div className="share-file">
+            <button onClick={() => downloadScore(src)} title="存成 .legato.txt 檔，可以用 LINE、Email 轉傳">
+              ⬇ 下載檔案
+            </button>
+            {canShareFile() && (
+              <button onClick={() => void shareScoreFile(src)} title="用手機的分享選單傳給別人">
+                ↗ 分享檔案
+              </button>
+            )}
+          </div>
+          <p className="setting-note">檔案可以離線保存或轉傳；對方從譜庫的「⬆ 匯入檔案」選它，就會加進他的譜庫。</p>
         </section>
 
         <section className="setting-group about">

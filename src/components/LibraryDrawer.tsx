@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Drawer } from './Drawer';
 import { actions, scoreTitle, type Library } from '../legato/library';
+import { downloadScore } from '../legato/download';
 
 export function LibraryDrawer(props: {
   open: boolean;
@@ -123,6 +124,9 @@ export function LibraryDrawer(props: {
                     title="複製一份"
                   >
                     ⧉
+                  </button>
+                  <button className="ghost small" onClick={() => downloadScore(s.src)} title="下載這份譜（.legato.txt）">
+                    ⬇
                   </button>
                   {confirmButton(s.id, () => setLib((l) => actions.deleteScore(l, p.id, s.id)))}
                 </li>
