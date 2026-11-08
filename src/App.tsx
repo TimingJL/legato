@@ -3,12 +3,22 @@ import abcjs, { type ClickListener, type TuneObject } from 'abcjs';
 import { duplicateVoice, moveVoice, parseLegato, removeVoice, renameVoice, setTranspose, setVoiceAttr, type BarNumbers } from './legato/format';
 import { VoiceMenu } from './components/VoiceMenu';
 import { ExternalAi } from './components/ExternalAi';
-import { canShareFile, downloadScore, shareScoreFile } from './legato/download';
+import { ExportDialog } from './components/ExportDialog';
 import { DRUMS, drumByKey, drumByStep, drumStep, isDrums } from './legato/drums';
-import { GearIcon, MenuIcon, MoonIcon, StopIcon, SunIcon } from './components/Icons';
+import {
+  DownloadIcon,
+  GearIcon,
+  MenuIcon,
+  MoonIcon,
+  PauseIcon,
+  PlayIcon,
+  SpinnerIcon,
+  StopIcon,
+  SunIcon,
+} from './components/Icons';
 import { findInstrument, instrumentGroups } from './legato/instruments';
 import { Player, type VoiceMix } from './legato/player';
-import { scoreFromLocation, shareUrl } from './legato/share';
+import { copyShareUrl, hasSharedScore, LONG_LINK, scoreFromLocation, shareUrl } from './legato/share';
 import { keyName, keyOptions, parseKey, transposeTo } from './legato/keys';
 import { DEFAULT_TRANSPOSITION, TRANSPOSITIONS } from './legato/transpositions';
 import {
@@ -40,19 +50,8 @@ interface Practice {
 }
 const DEFAULT_PRACTICE: Practice = { volume: 0.8, muted: false, solo: false };
 
-type ViewMode = 'edit' | 'split' | 'view';
-// v2: the default became the staff-only view; a fresh key lets everyone start there once.
-const VIEW_KEY = 'legato:view-v2';
-const VIEW_MODES: { id: ViewMode; label: string }[] = [
-  { id: 'edit', label: '文字譜' },
-  { id: 'split', label: '雙欄' },
-  { id: 'view', label: '檢視' },
-];
-
 function initialLibrary(): Library {
-  const lib = loadLibrary();
-  const shared = scoreFromLocation();
-  return shared ? actions.addScore(lib, lib.current.projectId, shared) : lib;
+  return loadLibrary();
 }
 
 const THEME_OPTIONS: { id: ThemeChoice; label: string }[] = [
@@ -106,24 +105,30 @@ function stepZoom(z: number, dir: 1 | -1): number {
   return ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, at + dir))];
 }
 
-function initialView(): ViewMode {
-  // Someone opening a shared link wants to read and practice, not edit.
-  if (scoreFromLocation()) return 'view';
-  try {
-    const v = localStorage.getItem(VIEW_KEY);
-    if (v === 'edit' || v === 'split' || v === 'view') return v;
-  } catch {
-    /* storage unavailable */
+/** Plain-language notes at the top of a score (`// …`), before the title. */
+function headerNotes(src: string): string[] {
+  const notes: string[] = [];
+  for (const raw of src.split('\n')) {
+    const line = raw.trim();
+    if (!line) {
+      if (notes.length) break;
+      continue;
+    }
+    if (!line.startsWith('//')) break;
+    const text = line.replace(/^\/\/\s*/, '').trim();
+    if (text) notes.push(text);
   }
-  return 'view';
+  return notes;
 }
 
 export default function App() {
   const [lib, setLib] = useState<Library>(initialLibrary);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  // A library score other than the open one, when exporting from the library.
+  const [exportOther, setExportOther] = useState<{ id: string; src: string } | null>(null);
   const [concert, setConcert] = useState(false);
-  const [view, setView] = useState<ViewMode>(initialView);
   const [barNumbers, setBarNumbers] = useState<BarNumbers>(initialBars);
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
   // Re-render when the system theme flips while following it.
@@ -194,6 +199,11 @@ export default function App() {
   );
 
   const parsed = useMemo(() => parseLegato(src, { concert, barNumbers }), [src, concert, barNumbers]);
+  const notes = useMemo(() => headerNotes(src), [src]);
+  const title = scoreTitle(src);
+  useEffect(() => {
+    document.title = title ? `${title} – Legato` : 'Legato';
+  }, [title]);
   const { score } = parsed;
   const env: E.Env = useMemo(() => ({ src, parsed, ctx: E.contextOf(parsed) }), [src, parsed]);
   const bpm = bpmOverride ?? score.tempo;
@@ -229,13 +239,6 @@ export default function App() {
       /* storage unavailable */
     }
   }, [barNumbers]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(VIEW_KEY, view);
-    } catch {
-      /* storage unavailable */
-    }
-  }, [view]);
   // Another tab changed the library: take its data, keep this tab's open score.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
@@ -252,15 +255,17 @@ export default function App() {
   useEffect(() => {
     const clearHash = () =>
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    if (window.location.hash.startsWith('#s=')) clearHash();
-    // A shared link pasted into an already-open tab only changes the hash.
+    // Opening a shared link, or pasting one into an already-open tab (which only changes the hash).
     const onHash = () => {
-      const shared = scoreFromLocation();
-      if (!shared) return;
-      setLib((l) => actions.addScore(l, l.current.projectId, shared));
-      setView('view');
+      if (!hasSharedScore()) return;
+      const reading = scoreFromLocation();
       clearHash();
+      void reading.then((shared) => {
+        if (shared) setLib((l) => actions.addScore(l, l.current.projectId, shared));
+        else setToast('這個分享連結打不開，可能被截斷了。請對方改傳檔案。');
+      });
     };
+    onHash();
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -824,7 +829,7 @@ export default function App() {
   keysRef.current = (e) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.closest('input, textarea, select, [contenteditable]') || t.closest('[role="dialog"]'))) return;
-    if (settingsOpen || libraryOpen) return;
+    if (settingsOpen || libraryOpen || exportOpen) return;
     // Undo / redo work in every mode (voice changes from the score menu are undoable too).
     const mod = e.metaKey || e.ctrlKey;
     if (mod && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
@@ -869,7 +874,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(''), 2500);
+    const t = window.setTimeout(() => setToast(''), Math.max(2500, toast.length * 120));
     return () => window.clearTimeout(t);
   }, [toast]);
 
@@ -919,14 +924,18 @@ export default function App() {
   const pickTransposition = (i: number, id: string) =>
     setSrc((s) => setVoiceAttr(s, i, 'in', id === 'C' ? null : id));
 
-  const copyShare = async () => {
-    const url = shareUrl(src);
+  const copyShare = async (from = src) => {
+    const long = (url: string) =>
+      url.length > LONG_LINK
+        ? `，但這份譜比較長（${url.length.toLocaleString()} 字），用 LINE 傳可能會被截斷。建議改用下載的「Legato 檔」傳檔案。`
+        : '';
     try {
-      await navigator.clipboard.writeText(url);
-      setToast('分享連結已複製');
+      const url = await copyShareUrl(from);
+      setToast(`分享連結已複製${long(url)}`);
     } catch {
+      const url = await shareUrl(from);
       window.history.replaceState(null, '', url);
-      setToast('連結已放到網址列，請手動複製');
+      setToast(`連結已放到網址列，請手動複製${long(url)}`);
     }
   };
 
@@ -945,9 +954,68 @@ export default function App() {
     }
     setImporting(null);
     setLib((l) => actions.addScore(l, l.current.projectId, outcome.text));
-    setView((v) => (v === 'view' ? 'split' : v));
     setToast(outcome.message);
   };
+  const onImportRef = useRef(onImport);
+  onImportRef.current = onImport;
+
+  // Drop a file anywhere on the page to import it.
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    let depth = 0;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+    const onEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth++;
+      setDragging(true);
+    };
+    const onOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    };
+    const onLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDragging(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDragging(false);
+      const file = e.dataTransfer?.files[0];
+      if (file) {
+        setLibraryOpen(false);
+        void onImportRef.current(file);
+      }
+    };
+    window.addEventListener('dragenter', onEnter);
+    window.addEventListener('dragover', onOver);
+    window.addEventListener('dragleave', onLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onEnter);
+      window.removeEventListener('dragover', onOver);
+      window.removeEventListener('dragleave', onLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, []);
+
+  const warnings =
+    notes.length > 0 || parsed.errors.length > 0 ? (
+      <ul className="errors">
+        {notes.map((n) => (
+          <li key={`n:${n}`}>{n}</li>
+        ))}
+        {parsed.errors.map((e) => (
+          <li key={`e:${e}`}>{e}</li>
+        ))}
+      </ul>
+    ) : null;
+
+  const playLabel = loading ? '載入音色中' : playing ? '暫停' : pausedAt !== null ? '繼續播放' : '播放';
 
   return (
     <div className="app">
@@ -957,27 +1025,16 @@ export default function App() {
         </button>
         <div className="brand">
           <span className="name">Legato</span>
-          <span className="doc-title">{scoreTitle(src)}</span>
-        </div>
-        <div className="segmented" role="group" aria-label="畫面模式">
-          {VIEW_MODES.map((m) => (
-            <button
-              key={m.id}
-              className={view === m.id ? 'on' : ''}
-              aria-pressed={view === m.id}
-              onClick={() => setView(m.id)}
-            >
-              {m.label}
-            </button>
-          ))}
         </div>
         <div className="controls">
           <button
-            className="primary"
+            className="primary icon play"
             onClick={() => (playing ? pause() : void play(pausedAt ?? undefined))}
             disabled={loading || !tune}
+            aria-label={playLabel}
+            title={`${playLabel}${loading ? '' : '（空白鍵）'}`}
           >
-            {loading ? '載入音色…' : playing ? '⏸ 暫停' : pausedAt !== null ? '▶ 繼續' : '▶ 播放'}
+            {loading ? <SpinnerIcon /> : playing ? <PauseIcon /> : <PlayIcon />}
           </button>
           {(playing || pausedAt !== null) && (
             <button className="icon" onClick={stop} aria-label="停止" title="停止（回到開頭）">
@@ -1005,31 +1062,25 @@ export default function App() {
           >
             {effectiveTheme(theme) === 'dark' ? <SunIcon /> : <MoonIcon />}
           </button>
+          <button
+            className="icon"
+            onClick={() => {
+              setExportOther(null);
+              setExportOpen(true);
+            }}
+            aria-label="下載與匯出"
+            title="下載與匯出"
+          >
+            <DownloadIcon />
+          </button>
           <button className="icon" onClick={() => setSettingsOpen(true)} aria-label="設定" title="設定">
             <GearIcon />
           </button>
         </div>
       </header>
 
-      <main className={`workspace mode-${view}`}>
-        <section className="editor-pane">
-          <div className="pane-title">文字譜</div>
-          <textarea
-            value={src}
-            onChange={(e) => setSrc(e.target.value)}
-            spellCheck={false}
-            wrap="off"
-            aria-label="文字譜編輯器"
-          />
-          {parsed.errors.length > 0 && (
-            <ul className="errors">
-              {parsed.errors.map((e) => (
-                <li key={e}>{e}</li>
-              ))}
-            </ul>
-          )}
-        </section>
-
+      <main className="workspace">
+        {warnings}
         <section className="score-pane">
           <div className="score-bar">
             {activeRange ? (
@@ -1191,10 +1242,14 @@ export default function App() {
 
       <LibraryDrawer open={libraryOpen} onClose={() => setLibraryOpen(false)} lib={lib}
         setLib={setLib}
-        onCreate={() => setView((v) => (v === 'view' ? 'split' : v))}
         onImport={(f) => void onImport(f)}
         importing={importing !== null}
         onExternalAi={() => setExternalOpen(true)}
+        onExport={(doc) => {
+          setLibraryOpen(false);
+          setExportOther(doc.id === lib.current.scoreId ? null : doc);
+          setExportOpen(true);
+        }}
       />
 
       <ExternalAi
@@ -1202,10 +1257,18 @@ export default function App() {
         onClose={() => setExternalOpen(false)}
         onCreate={(text, message) => {
           setLib((l) => actions.addScore(l, l.current.projectId, text));
-          setView((v) => (v === 'view' ? 'split' : v));
           setToast(message);
         }}
       />
+
+      {dragging && (
+        <div className="drop-zone" aria-hidden>
+          <div className="drop-card">
+            <strong>放開就匯入</strong>
+            <span>MusicXML、ABC、Legato 文字檔、PDF 或照片</span>
+          </div>
+        </div>
+      )}
 
       {importing && (
         <div className="busy" role="status">
@@ -1393,33 +1456,41 @@ export default function App() {
           })}
         </section>
 
-        <section className="setting-group">
-          <h3>分享</h3>
-          <button onClick={copyShare}>複製分享連結</button>
-          <p className="setting-note">整份譜會放在連結裡，對方打開後會加到他的譜庫。</p>
-          <div className="share-file">
-            <button onClick={() => downloadScore(src)} title="存成 .legato.txt 檔，可以用 LINE、Email 轉傳">
-              ⬇ 下載檔案
-            </button>
-            {canShareFile() && (
-              <button onClick={() => void shareScoreFile(src)} title="用手機的分享選單傳給別人">
-                ↗ 分享檔案
-              </button>
-            )}
-          </div>
-          <p className="setting-note">檔案可以離線保存或轉傳；對方從譜庫的「⬆ 匯入檔案」選它，就會加進他的譜庫。</p>
-        </section>
-
         <section className="setting-group about">
           <h3>關於與聯絡</h3>
           <p className="setting-note">
-            Legato：用文字寫譜、看五線譜、分聲部練習。由 {CONTACT_NAME} 製作；有問題、建議或想合作，歡迎來信：
+            Legato：看五線譜、分聲部練習。由 {CONTACT_NAME} 製作；有問題、建議或想合作，歡迎來信：
           </p>
           <a className="contact" href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Legato 意見回饋')}`}>
             ✉ {CONTACT_EMAIL}
           </a>
         </section>
+
+        <details className="source-fold">
+          <summary>原始文字</summary>
+          <p className="setting-note">這是這份譜的底稿，平常不用打開。改譜直接在五線譜上點音符就好。</p>
+          {warnings}
+          <textarea
+            className="source-box"
+            value={src}
+            onChange={(e) => setSrc(e.target.value)}
+            spellCheck={false}
+            wrap="off"
+            aria-label="原始文字"
+          />
+        </details>
       </Drawer>
+
+      <ExportDialog
+        key={exportOther?.id ?? 'current'}
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        src={exportOther?.src ?? src}
+        selection={exportOther ? null : activeRange}
+        tempo={exportOther ? undefined : bpm}
+        onCopyLink={(s) => void copyShare(s)}
+        onMessage={setToast}
+      />
 
       {toast && <div className="toast">{toast}</div>}
     </div>

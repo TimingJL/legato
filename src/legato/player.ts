@@ -43,8 +43,22 @@ interface NoteEvent {
 
 const LEAD_IN = 0.15; // seconds between pressing play and the first note
 
+interface ScheduleOptions {
+  tune: TuneObject;
+  mix: VoiceMix[];
+  tempo: number; // quarter notes per minute, already multiplied by speed
+  transpose: number;
+  /** Per track: semitones the written part is above concert pitch. */
+  writtenOffsets?: number[];
+  fromWhole?: number;
+  /** Stop here (whole notes); defaults to the end of the piece. */
+  toWhole?: number;
+}
+
 export class Player {
-  private ctx: AudioContext | null = null;
+  private ctx: BaseAudioContext | null;
+  /** Rendering to a file: no live scheduler, and silent voices are not loaded. */
+  private offline: boolean;
   private gains: GainNode[] = [];
   private fonts = new Map<string, Promise<Soundfont | DrumMachine>>();
   private loops = new WeakMap<Soundfont, Map<number, Loop>>();
@@ -55,19 +69,35 @@ export class Player {
   private offsetWhole = 0;
   playing = false;
 
-  private context(): AudioContext {
+  constructor(offline?: OfflineAudioContext) {
+    this.ctx = offline ?? null;
+    this.offline = !!offline;
+  }
+
+  private context(): BaseAudioContext {
     if (!this.ctx) this.ctx = new AudioContext();
     return this.ctx;
   }
 
+  private async wake() {
+    const ctx = this.context();
+    if (ctx instanceof AudioContext && ctx.state === 'suspended') await ctx.resume();
+    return ctx;
+  }
+
   /** Load (and cache) the soundfont for a voice; one instance per voice + instrument. */
   private font(voice: number, instrument: string): Promise<Soundfont | DrumMachine> {
-    const ctx = this.context();
+    // smplr only types live contexts, but it works on an OfflineAudioContext too.
+    const ctx = this.context() as AudioContext;
     const key = `${voice}:${instrument}`;
     let p = this.fonts.get(key);
     if (!p && isDrums(instrument)) {
       // Drum kit: LinnDrum (LM-2) samples, played by General MIDI drum number.
-      p = new DrumMachine(ctx, { instrument: 'LM-2', destination: this.gain(voice) }).load;
+      p = new DrumMachine(ctx, {
+        instrument: 'LM-2',
+        destination: this.gain(voice),
+        disableScheduler: this.offline,
+      }).load;
       p.catch(() => this.fonts.delete(key));
       this.fonts.set(key, p);
     }
@@ -77,6 +107,7 @@ export class Player {
         instrument: sf,
         destination: this.gain(voice),
         loadLoopData: PUBLISHED_LOOPS.has(sf),
+        disableScheduler: this.offline,
       }).load;
       p = COMPUTED_LOOPS.has(sf) ? load.then((f) => (this.loops.set(f, new Map()), f)) : load;
       p.catch(() => this.fonts.delete(key));
@@ -124,22 +155,20 @@ export class Player {
    * Play `tune` starting `fromWhole` whole notes in.
    * Resolves once all instruments are loaded and notes are scheduled.
    */
-  async play(opts: {
-    tune: TuneObject;
-    mix: VoiceMix[];
-    tempo: number; // quarter notes per minute, already multiplied by speed
-    transpose: number;
-    /** Per track: semitones the written part is above concert pitch. */
-    writtenOffsets?: number[];
-    fromWhole?: number;
-    /** Stop here (whole notes); defaults to the end of the piece. */
-    toWhole?: number;
-    onEnd: () => void;
-  }) {
+  async play(opts: ScheduleOptions & { onEnd: () => void }) {
     this.stop();
-    const ctx = this.context();
-    if (ctx.state === 'suspended') await ctx.resume();
+    const ctx = await this.wake();
+    const { endWhole } = await this.schedule(opts, ctx.currentTime + LEAD_IN);
+    this.playing = true;
+    const remaining = (endWhole - this.offsetWhole) * this.secPerWhole;
+    this.endTimer = window.setTimeout(() => {
+      this.playing = false;
+      opts.onEnd();
+    }, (LEAD_IN + remaining) * 1000 + 50);
+  }
 
+  /** Load the instruments and schedule every note, the first at `startAt` seconds. */
+  async schedule(opts: ScheduleOptions, startAt: number): Promise<{ endWhole: number }> {
     const audio = opts.tune.setUpAudio({});
     const tracks: NoteEvent[][] = audio.tracks.map((t) =>
       (t as unknown as Array<Record<string, number | string>>)
@@ -152,14 +181,18 @@ export class Player {
         })),
     );
 
-    const fonts = await Promise.all(opts.mix.map((m, i) => this.font(i, m.instrument)));
+    const anySolo = opts.mix.some((m) => m.solo);
+    const silent = (m: VoiceMix) => m.muted || (anySolo && !m.solo) || m.volume <= 0;
+    const fonts = await Promise.all(
+      opts.mix.map((m, i) => (this.offline && silent(m) ? null : this.font(i, m.instrument))),
+    );
     this.setMix(opts.mix);
 
     this.secPerWhole = 240 / opts.tempo;
     this.offsetWhole = opts.fromWhole ?? 0;
     const endWhole = Math.min(opts.toWhole ?? Infinity, audio.totalDuration);
-    this.startedAt = ctx.currentTime + LEAD_IN;
-    this.active = fonts;
+    this.startedAt = startAt;
+    this.active = fonts.filter((f) => f !== null);
 
     tracks.forEach((notes, i) => {
       const font = fonts[i];
@@ -190,19 +223,12 @@ export class Player {
         });
       }
     });
-
-    this.playing = true;
-    const remaining = (endWhole - this.offsetWhole) * this.secPerWhole;
-    this.endTimer = window.setTimeout(() => {
-      this.playing = false;
-      opts.onEnd();
-    }, (LEAD_IN + remaining) * 1000 + 50);
+    return { endWhole };
   }
 
   /** Sound one note briefly (while typing notes on the staff). */
   async preview(voice: number, instrument: string, midi: number) {
-    const ctx = this.context();
-    if (ctx.state === 'suspended') await ctx.resume();
+    const ctx = await this.wake();
     const font = await this.font(voice, instrument);
     if (font instanceof DrumMachine) font.start({ note: sampleForGm(midi), velocity: 90, time: ctx.currentTime });
     else font.start({ note: midi, velocity: 90, time: ctx.currentTime, duration: 0.45 });
@@ -225,4 +251,19 @@ export class Player {
     this.active = [];
     this.playing = false;
   }
+}
+
+const RENDER_HEAD = 0.3; // seconds of silence before the first note
+const RENDER_TAIL = 1.5; // let the last notes ring out
+
+/** Play `tune` into an audio buffer (mono), faster than real time. */
+export async function renderAudio(opts: ScheduleOptions & { sampleRate?: number }): Promise<AudioBuffer> {
+  const rate = opts.sampleRate ?? 44100;
+  const audio = opts.tune.setUpAudio({});
+  const from = opts.fromWhole ?? 0;
+  const end = Math.min(opts.toWhole ?? Infinity, audio.totalDuration);
+  const seconds = RENDER_HEAD + Math.max(0, end - from) * (240 / opts.tempo) + RENDER_TAIL;
+  const ctx = new OfflineAudioContext(1, Math.ceil(seconds * rate), rate);
+  await new Player(ctx).schedule(opts, RENDER_HEAD);
+  return ctx.startRendering();
 }

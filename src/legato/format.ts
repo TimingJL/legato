@@ -67,6 +67,8 @@ export interface RenderOptions {
   concert?: boolean;
   /** Where to print measure numbers. Defaults to every measure. */
   barNumbers?: BarNumbers;
+  /** Semitones to move every pitched part by in the ABC itself (for export). */
+  shift?: number;
 }
 
 const CLEFS = new Set(['treble', 'bass', 'alto', 'tenor', 'treble-8', 'bass-8', 'perc']);
@@ -253,9 +255,10 @@ export function toAbc(
       pushVoiceLines(i, v, v.lines);
       return;
     }
-    if (writtenOffsets[i]) {
+    const semitones = writtenOffsets[i] + (opts.shift ?? 0);
+    if (semitones) {
       try {
-        const t = transposeVoice(score, v, writtenOffsets[i]);
+        const t = transposeVoice(score, v, semitones);
         out.push(`[K:${t.key}]`);
         pushVoiceLines(i, v, t.lines);
         return;

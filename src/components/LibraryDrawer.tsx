@@ -1,19 +1,17 @@
 import { useRef, useState } from 'react';
 import { Drawer } from './Drawer';
 import { actions, scoreTitle, type Library } from '../legato/library';
-import { downloadScore } from '../legato/download';
-
 export function LibraryDrawer(props: {
   open: boolean;
   onClose: () => void;
   lib: Library;
   setLib: (fn: (lib: Library) => Library) => void;
-  /** Called after a new score is created (new score, new project, or copy). */
-  onCreate: () => void;
   /** Import a text score, PDF, or image into the current project. */
   onImport: (file: File) => void;
   /** Open the "convert with your own AI chat" panel. */
   onExternalAi: () => void;
+  /** Open the download / export dialog for a score. */
+  onExport: (doc: { id: string; src: string }) => void;
   importing: boolean;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -80,7 +78,10 @@ export function LibraryDrawer(props: {
         }}
       />
       <p className="drawer-note">
-        可以匯入 Legato 文字檔、ABC（.abc）、MusicXML（.musicxml、.mxl），或樂譜的 PDF、照片（自動辨識）。專案和譜都存在這台裝置的瀏覽器裡。
+        可以匯入 Legato 文字檔、ABC（.abc）、MusicXML（.musicxml、.mxl），或樂譜的 PDF、照片（自動辨識）。也可以直接把檔案拖進網頁。
+      </p>
+      <p className="drawer-note privacy-note">
+        🔒 譜只存在這個瀏覽器，不會上傳雲端；清除瀏覽資料會不見，請記得備份。
       </p>
       {lib.projects.map((p) => (
         <section className="project" key={p.id}>
@@ -117,15 +118,16 @@ export function LibraryDrawer(props: {
                   </button>
                   <button
                     className="ghost small"
-                    onClick={() => {
-                      setLib((l) => actions.duplicateScore(l, p.id, s.id));
-                      props.onCreate();
-                    }}
+                    onClick={() => setLib((l) => actions.duplicateScore(l, p.id, s.id))}
                     title="複製一份"
                   >
                     ⧉
                   </button>
-                  <button className="ghost small" onClick={() => downloadScore(s.src)} title="下載這份譜（.legato.txt）">
+                  <button
+                    className="ghost small"
+                    onClick={() => props.onExport({ id: s.id, src: s.src })}
+                    title="下載或匯出這份譜"
+                  >
                     ⬇
                   </button>
                   {confirmButton(s.id, () => setLib((l) => actions.deleteScore(l, p.id, s.id)))}
@@ -137,7 +139,6 @@ export function LibraryDrawer(props: {
             className="link add"
             onClick={() => {
               setLib((l) => actions.addScore(l, p.id));
-              props.onCreate();
               props.onClose();
             }}
           >
@@ -147,10 +148,7 @@ export function LibraryDrawer(props: {
       ))}
       <button
         className="add-project"
-        onClick={() => {
-          setLib((l) => actions.addProject(l));
-          props.onCreate();
-        }}
+        onClick={() => setLib((l) => actions.addProject(l))}
       >
         ＋ 新專案
       </button>

@@ -39,6 +39,31 @@ export const SunIcon = () => (
   </svg>
 );
 
+export const DownloadIcon = () => (
+  <svg {...base}>
+    <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+  </svg>
+);
+
+export const PlayIcon = () => (
+  <svg {...base} fill="currentColor" stroke="none">
+    <path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" />
+  </svg>
+);
+
+export const PauseIcon = () => (
+  <svg {...base} fill="currentColor" stroke="none">
+    <rect x="6" y="5" width="4" height="14" rx="1.2" />
+    <rect x="14" y="5" width="4" height="14" rx="1.2" />
+  </svg>
+);
+
+export const SpinnerIcon = () => (
+  <svg {...base} className="spin" strokeWidth={2.4}>
+    <path d="M12 3a9 9 0 1 0 9 9" />
+  </svg>
+);
+
 export const StopIcon = () => (
   <svg {...base} fill="currentColor" stroke="none">
     <rect x="6" y="6" width="12" height="12" rx="2" />

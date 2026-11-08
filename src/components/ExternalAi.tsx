@@ -133,7 +133,7 @@ export function ExternalAi(props: {
         </li>
         <li>
           <h3>貼上 AI 的回覆</h3>
-          <p className="setting-note">按 AI 回覆下面的「複製」按鈕，整段貼上就好；前後的說明文字會自動去掉，ABC 會自動轉成文字譜。</p>
+          <p className="setting-note">按 AI 回覆下面的「複製」按鈕，整段貼上就好；前後的說明文字會自動去掉，ABC 會自動轉成譜。</p>
           <textarea
             className="ext-reply"
             value={reply}
