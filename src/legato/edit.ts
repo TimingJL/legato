@@ -291,15 +291,18 @@ export function replaceDegree(
   sel: Sel,
   degree: number,
   inputDur?: number,
-  /** Exact staff step to use instead of a scale degree (drum parts). */
+  /** Exact staff step to use instead of a scale degree (drum parts, the piano keys). */
   fixedStep?: number,
+  /** With `fixedStep`: its alteration (default natural). */
+  fixedAlter = 0,
 ): Edit | null {
   // Filling a rest: the new note gets the chosen length and the rest of the
   // rest stays behind it (selected next), so typing walks through the measure.
   const f0 = find(env, sel);
   if (f0?.t.kind === 'rest' && inputDur && Math.abs(f0.t.dur - inputDur) > 1e-9) {
     const fitted = setDuration(env, sel, inputDur);
-    if (fitted && fitted.src !== env.src) return replaceDegree(reparse(env, fitted.src), sel, degree, undefined, fixedStep);
+    if (fitted && fitted.src !== env.src)
+      return replaceDegree(reparse(env, fitted.src), sel, degree, undefined, fixedStep, fixedAlter);
   }
   const f = f0 && find(env, sel);
   if (!f) return null;
@@ -320,7 +323,7 @@ export function replaceDegree(
   }
   const ref = refStep(toks, i - 1) ?? t.d ?? homeStep(env.parsed, sel.voice);
   const d = fixedStep ?? degreeStep(env.ctx, degree, ref);
-  const alter = fixedStep !== undefined ? 0 : env.ctx.key.alters[((d % 7) + 7) % 7];
+  const alter = fixedStep !== undefined ? fixedAlter : env.ctx.key.alters[((d % 7) + 7) % 7];
   if (t.kind === 'note') {
     const r = setPitch(env, sel, () => ({ d, alter }));
     return r && tail(r.src);
@@ -343,6 +346,8 @@ export function insertDegree(
   degree: number,
   dur: number,
   fixedStep?: number,
+  /** With `fixedStep`: its alteration (default: as the key and bar have it). */
+  fixedAlter?: number,
 ): Edit | null {
   const { parsed, ctx } = env;
   const voice = sel?.voice ?? 0;
@@ -406,7 +411,12 @@ export function insertDegree(
       src = splice(src, nt[ni].absEnd, nt[ni].absEnd, ' |');
     }
   }
-  return { src, sel: { voice, at: newAt } };
+  const newSel = { voice, at: newAt };
+  if (fixedStep !== undefined && fixedAlter !== undefined && degree !== 0) {
+    const r = writePitches(reparse(env, src), newSel, [{ d: fixedStep, alter: fixedAlter }]);
+    if (r) src = r.src;
+  }
+  return { src, sel: newSel };
 }
 
 function lyricFollows(src: string, lineStart: number): boolean {
@@ -445,31 +455,96 @@ function moveSemitone(d: number, alter: number, dir: 1 | -1): { d: number; alter
   return options[0];
 }
 
-/** Change the pitch of the selected note, keeping later notes in the bar sounding the same. */
-function setPitch(env: Env, sel: Sel, change: (d: number, alter: number) => { d: number; alter: number }): Edit | null {
-  const f = find(env, sel);
-  if (!f || f.t.kind !== 'note' || f.t.d === undefined) return null;
-  const { toks, i, t } = f;
-  const next = change(t.d!, t.alter ?? 0);
+export interface Pitch {
+  /** Diatonic staff step (C4 = 28). */
+  d: number;
+  /** Sounding alteration in semitones. */
+  alter: number;
+}
 
-  // The alteration a note at step d would get from context at token i.
-  const contextAlter = (d: number) => {
-    for (let j = i - 1; j >= 0 && toks[j].kind !== 'bar'; j--) {
-      const x = toks[j];
-      if (x.kind === 'note' && x.d === d && x.acc) return ACC_ALTER[x.acc];
+/** The alteration a note at step `d` gets from the key and earlier accidentals in its bar. */
+function contextAlter(env: Env, toks: VTok[], i: number, d: number): number {
+  for (let j = i - 1; j >= 0 && toks[j].kind !== 'bar'; j--) {
+    const x = toks[j];
+    if (x.kind === 'note' && x.d === d && x.acc) return ACC_ALTER[x.acc];
+  }
+  return env.ctx.key.alters[((d % 7) + 7) % 7];
+}
+
+/** Spell a MIDI pitch: the key's own note first, then a natural, then sharps in sharp keys and flats otherwise. */
+export function spellMidi(midi: number, key: KeySig): Pitch {
+  const sharpKey = key.alters.reduce((a, b) => a + b, 0) >= 0;
+  const options: Pitch[] = [];
+  const o = Math.floor(midi / 12) - 1;
+  for (let letter = 0; letter < 7; letter++) {
+    for (const oo of [o - 1, o, o + 1]) {
+      const d = letter + 7 * oo;
+      const alter = midi - midiOf(d, 0);
+      if (Math.abs(alter) <= 1) options.push({ d, alter });
     }
-    return env.ctx.key.alters[((d % 7) + 7) % 7];
-  };
-  const s = spell(next.d);
-  const acc = next.alter === contextAlter(next.d) ? '' : ALTER_ACC[next.alter];
+  }
+  const rank = (p: Pitch) =>
+    p.alter === key.alters[p.d % 7] ? 0 : p.alter === 0 ? 1 : (p.alter > 0) === sharpKey ? 2 : 3;
+  options.sort((a, b) => rank(a) - rank(b));
+  return options[0];
+}
+
+/** The pitches of the note or chord at token `i`, low to high. */
+function pitchesAt(env: Env, toks: VTok[], i: number): Pitch[] {
+  const t = toks[i];
+  if (t.kind === 'note' && t.d !== undefined) return [{ d: t.d, alter: t.alter ?? 0 }];
+  if (t.kind !== 'chord') return [];
+  return tokenize(t.inner ?? '')
+    .filter((x) => x.kind === 'note')
+    .map((x) => {
+      const d = diatonic(x.letter, x.oct);
+      return { d, alter: x.acc ? ACC_ALTER[x.acc] : contextAlter(env, toks, i, d) };
+    })
+    .sort((a, b) => a.d - b.d);
+}
+
+/** Pitches of the selected note or chord (rests have none). */
+export function pitchesOf(env: Env, sel: Sel | null): Pitch[] {
+  const f = find(env, sel);
+  return f && !sel?.after ? pitchesAt(env, f.toks, f.i) : [];
+}
+
+/**
+ * Write the selected note or chord as exactly these pitches (one makes a note,
+ * several a chord), keeping its length, tie and decorations, and keeping later
+ * notes in the bar sounding the same.
+ */
+function writePitches(env: Env, sel: Sel, list: Pitch[]): Edit | null {
+  const f = find(env, sel);
+  if (!f || (f.t.kind !== 'note' && f.t.kind !== 'chord') || !list.length) return null;
+  const { toks, i, t } = f;
+  const seen = new Set<string>();
+  const next = [...list]
+    .sort((a, b) => a.d - b.d || a.alter - b.alter)
+    .filter((p) => !seen.has(`${p.d}:${p.alter}`) && !!seen.add(`${p.d}:${p.alter}`));
+
+  // Length written outside the chord brackets.
+  let mul = lenMul(t.len);
+  if (t.kind === 'chord') {
+    const first = tokenize(t.inner ?? '').find((x) => x.kind === 'note');
+    if (first) mul *= lenMul(first.len);
+  }
+  const len = t.kind === 'note' ? t.len : lenStr(mul);
+  const effective = new Map<number, number>(); // step -> alter after the edit, as we walk
+  const notes = next.map((p) => {
+    const s = spell(p.d);
+    const acc = p.alter === contextAlter(env, toks, i, p.d) ? '' : ALTER_ACC[p.alter];
+    if (acc) effective.set(p.d, p.alter);
+    return `${acc}${s.letter}${s.oct}`;
+  });
+  const tie = t.tie ? '-' : '';
+  const body = notes.length === 1 ? `${notes[0]}${len}` : `[${notes.join('')}]${len}`;
+  const edits: { from: number; to: number; text: string }[] = [
+    { from: t.abs, to: t.absEnd, text: `${t.prefix}${body}${tie}` },
+  ];
 
   // Later notes in this bar that relied on an accidental this note set or changes.
-  const edits: { from: number; to: number; text: string }[] = [
-    { from: t.abs, to: t.absEnd, text: rebuild(t, { acc, letter: s.letter, oct: s.oct }) },
-  ];
-  const affected = new Set([t.d!, next.d]);
-  const effective = new Map<number, number>(); // step -> alter after the edit, as we walk
-  if (acc) effective.set(next.d, next.alter);
+  const affected = new Set([...pitchesAt(env, toks, i).map((p) => p.d), ...next.map((p) => p.d)]);
   for (let j = i + 1; j < toks.length && toks[j].kind !== 'bar'; j++) {
     const x = toks[j];
     if (x.kind !== 'note' || x.d === undefined) continue;
@@ -478,7 +553,7 @@ function setPitch(env: Env, sel: Sel, change: (d: number, alter: number) => { d:
       continue;
     }
     if (!affected.has(x.d)) continue;
-    const now = effective.get(x.d) ?? contextAlter(x.d);
+    const now = effective.get(x.d) ?? contextAlter(env, toks, i, x.d);
     if (now !== x.alter) {
       edits.push({ from: x.abs, to: x.absEnd, text: rebuild(x, { acc: ALTER_ACC[x.alter ?? 0] }) });
       effective.set(x.d, x.alter ?? 0);
@@ -489,23 +564,47 @@ function setPitch(env: Env, sel: Sel, change: (d: number, alter: number) => { d:
   return { src, sel };
 }
 
+/** Change every pitch of the selected note or chord. */
+function setPitch(env: Env, sel: Sel, change: (d: number, alter: number) => Pitch): Edit | null {
+  const f = find(env, sel);
+  if (!f) return null;
+  return writePitches(env, sel, pitchesAt(env, f.toks, f.i).map((p) => change(p.d, p.alter)));
+}
+
 export const semitone = (env: Env, sel: Sel, dir: 1 | -1) => setPitch(env, sel, (d, a) => moveSemitone(d, a, dir));
 
-export const octave = (env: Env, sel: Sel, dir: 1 | -1) => {
+export const octave = (env: Env, sel: Sel, dir: 1 | -1) =>
+  setPitch(env, sel, (d, a) => ({ d: d + 7 * dir, alter: a }));
+
+/** Move the selected note or chord `k` staff steps (lines and spaces), taking the key's accidentals. */
+export function moveSteps(env: Env, sel: Sel, k: number): Edit | null {
   const f = find(env, sel);
-  if (f?.t.kind === 'chord') {
-    // Move every note of the chord.
-    const inner = tokenize(f.t.inner ?? '')
-      .map((x) => {
-        if (x.kind !== 'note') return f.t.inner!.slice(x.start, x.end);
-        const s = spell(diatonic(x.letter, x.oct) + 7 * dir);
-        return rebuild(x, { letter: s.letter, oct: s.oct });
-      })
-      .join('');
-    return replaceTok(env, sel, f.t, { inner });
+  if (!f || !k) return null;
+  return setPitch(env, sel, (d) => ({ d: d + k, alter: contextAlter(env, f.toks, f.i, d + k) }));
+}
+
+/** The pitch a note at step `d` would have at the selection (key and earlier accidentals). */
+export function pitchAtStep(env: Env, sel: Sel, d: number): Pitch {
+  const f = find(env, sel);
+  return { d, alter: f ? contextAlter(env, f.toks, f.i, d) : env.ctx.key.alters[((d % 7) + 7) % 7] };
+}
+
+/**
+ * Add a pitch to the selected note (making a chord), or take it out if it is
+ * already there. On a rest it simply becomes that note.
+ */
+export function toggleChordPitch(env: Env, sel: Sel, p: Pitch, inputDur?: number): Edit | null {
+  const f = find(env, sel);
+  if (!f) return null;
+  if (f.t.kind === 'rest') {
+    const r = replaceDegree(env, sel, 1, inputDur, p.d, p.alter);
+    return r && { src: r.src, sel };
   }
-  return setPitch(env, sel, (d, a) => ({ d: d + 7 * dir, alter: a }));
-};
+  const cur = pitchesAt(env, f.toks, f.i);
+  const has = cur.some((x) => x.d === p.d && x.alter === p.alter);
+  if (has && cur.length === 1) return null;
+  return writePitches(env, sel, has ? cur.filter((x) => !(x.d === p.d && x.alter === p.alter)) : [...cur, p]);
+}
 
 /** Set the selected note's length (whole notes). */
 /** Rests for a gap of `len` starting `pos` into the measure, lined up with the beat (beam.ts). */

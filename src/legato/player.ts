@@ -5,16 +5,16 @@ import { isDrums, sampleForGm } from './drums';
 import { DEFAULT_INSTRUMENT, findInstrument } from './instruments';
 import { findLoop } from './loop';
 
-// Sustained instruments need their ~3 s samples looped for long notes.
-// These have published loop points (goldst.dev) that smplr loads itself:
-const PUBLISHED_LOOPS = new Set([
-  'violin', 'viola', 'cello', 'contrabass', 'church_organ', 'flute', 'trumpet',
-  'xylophone', 'marimba', 'glockenspiel', 'vibraphone',
-]);
-// These don't, so we compute loop points from the decoded samples:
+// Sustained instruments need their ~3 s samples looped for long notes. smplr
+// can load published loop points (goldst.dev), but those seams buzz audibly
+// (a short loop repeats into a 16-22 kHz comb), so we compute our own loop
+// points from the decoded samples for every sustained instrument. Struck and
+// plucked instruments (piano, mallets, harp, guitar) simply decay: no loop.
+const PUBLISHED_LOOPS = new Set<string>();
 const COMPUTED_LOOPS = new Set([
   'choir_aahs', 'voice_oohs', 'string_ensemble_1', 'clarinet',
   'oboe', 'bassoon', 'alto_sax', 'tenor_sax', 'french_horn', 'trombone', 'tuba',
+  'violin', 'viola', 'cello', 'contrabass', 'church_organ', 'flute', 'trumpet',
 ]);
 
 type Loop = [number, number] | null;
@@ -68,6 +68,8 @@ export class Player {
   private secPerWhole = 1;
   private offsetWhole = 0;
   playing = false;
+  /** Bumped by every play() and stop(), so a play() that finished loading late knows it was superseded. */
+  private run = 0;
 
   constructor(offline?: OfflineAudioContext) {
     this.ctx = offline ?? null;
@@ -153,22 +155,35 @@ export class Player {
 
   /**
    * Play `tune` starting `fromWhole` whole notes in.
-   * Resolves once all instruments are loaded and notes are scheduled.
+   * Resolves once all instruments are loaded and notes are scheduled: true, or
+   * false if it was stopped or played again meanwhile.
    */
-  async play(opts: ScheduleOptions & { onEnd: () => void }) {
+  async play(opts: ScheduleOptions & { onEnd: () => void }): Promise<boolean> {
     this.stop();
+    const run = ++this.run;
     const ctx = await this.wake();
-    const { endWhole } = await this.schedule(opts, ctx.currentTime + LEAD_IN);
+    // The start time is taken once the instruments have loaded: taken before,
+    // a slow first load would leave it in the past and every note due during
+    // the load would sound at once.
+    const { endWhole } = await this.schedule(opts, () => ctx.currentTime + LEAD_IN, () => run === this.run);
+    // Stopped, or played again, while the instruments were loading.
+    if (run !== this.run) return false;
     this.playing = true;
     const remaining = (endWhole - this.offsetWhole) * this.secPerWhole;
     this.endTimer = window.setTimeout(() => {
       this.playing = false;
       opts.onEnd();
     }, (LEAD_IN + remaining) * 1000 + 50);
+    return true;
   }
 
   /** Load the instruments and schedule every note, the first at `startAt` seconds. */
-  async schedule(opts: ScheduleOptions, startAt: number): Promise<{ endWhole: number }> {
+  async schedule(
+    opts: ScheduleOptions,
+    startAt: number | (() => number),
+    /** Checked once loading is done: false skips scheduling (playback was cancelled). */
+    current: () => boolean = () => true,
+  ): Promise<{ endWhole: number }> {
     const audio = opts.tune.setUpAudio({});
     const tracks: NoteEvent[][] = audio.tracks.map((t) =>
       (t as unknown as Array<Record<string, number | string>>)
@@ -186,12 +201,13 @@ export class Player {
     const fonts = await Promise.all(
       opts.mix.map((m, i) => (this.offline && silent(m) ? null : this.font(i, m.instrument))),
     );
+    const endWhole = Math.min(opts.toWhole ?? Infinity, audio.totalDuration);
+    if (!current()) return { endWhole };
     this.setMix(opts.mix);
 
     this.secPerWhole = 240 / opts.tempo;
     this.offsetWhole = opts.fromWhole ?? 0;
-    const endWhole = Math.min(opts.toWhole ?? Infinity, audio.totalDuration);
-    this.startedAt = startAt;
+    this.startedAt = typeof startAt === 'number' ? startAt : startAt();
     this.active = fonts.filter((f) => f !== null);
 
     tracks.forEach((notes, i) => {
@@ -246,6 +262,7 @@ export class Player {
   }
 
   stop() {
+    this.run++; // cancels a play() still waiting for its instruments
     window.clearTimeout(this.endTimer);
     for (const f of this.active) f.stop({});
     this.active = [];

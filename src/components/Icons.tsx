@@ -69,3 +69,9 @@ export const StopIcon = () => (
     <rect x="6" y="6" width="12" height="12" rx="2" />
   </svg>
 );
+
+export const ChevronIcon = ({ dir }: { dir: 'up' | 'down' }) => (
+  <svg {...base}>
+    <path d={dir === 'down' ? 'M6 9l6 6 6-6' : 'M6 15l6-6 6 6'} />
+  </svg>
+);

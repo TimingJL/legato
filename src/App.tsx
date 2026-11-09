@@ -37,6 +37,7 @@ import { drawOverlay } from './legato/overlay';
 import { applyTheme, effectiveTheme, loadTheme, systemPrefersDark, type ThemeChoice } from './legato/theme';
 import { LibraryDrawer } from './components/LibraryDrawer';
 import { EditToolbar, DURATIONS } from './components/EditToolbar';
+import { PianoKeys } from './components/PianoKeys';
 import * as E from './legato/edit';
 import './App.css';
 
@@ -187,7 +188,18 @@ export default function App() {
   // Notes lit up during playback, per voice: a held note stays lit until that
   // voice moves on, however much the other voices move meanwhile.
   const highlighted = useRef(new Map<number, Element[]>());
-  const clickRef = useRef<(c: { whole: number; measure: number; startChar: number; shift: boolean }) => void>(() => {});
+  // Whether abcjs reported the current click as a click on a note (reset on
+  // every press; a click that isn't clears the selection).
+  const noteClicked = useRef(false);
+  const clickRef = useRef<
+    (c: { whole: number; measure: number; startChar: number; shift: boolean; dragStep: number }) => void
+  >(() => {});
+  // What the hover-to-add-a-chord-note handler needs from the latest render.
+  const chordRef = useRef<{ pitches: E.Pitch[]; name: (d: number) => string; add: (d: number) => void }>({
+    pitches: [],
+    name: () => '',
+    add: () => {},
+  });
 
   const src = currentScore(lib).src;
   const setSrc = useCallback(
@@ -294,15 +306,24 @@ export default function App() {
       paddingbottom: 8,
       // abcjs's own click highlight is replaced by our caret and selection.
       selectionColor: 'currentColor',
+      // While editing, notes can be dragged up and down; abcjs reports how far on release.
+      dragging: editing,
       // abcjs passes the mouse event as a 6th argument its typings leave out.
-      clickListener: ((el: unknown, _tune: number, classes: string, _analysis: unknown, _drag: unknown, ev?: MouseEvent) => {
+      clickListener: ((el: unknown, _tune: number, classes: string, _analysis: unknown, drag: unknown, ev?: MouseEvent) => {
         const abc = el as unknown as { currentTrackWholeNotes?: number | number[]; startChar?: number };
+        // Only a mouse drag moves a note: on touch screens the same gesture scrolls the page.
+        let step = (drag as { step?: number } | undefined)?.step ?? 0;
+        if (step && !(ev instanceof MouseEvent && ev.type === 'mouseup')) {
+          step = 0;
+          root.querySelectorAll('[selectable][transform]').forEach((x) => x.removeAttribute('transform'));
+        }
         // With repeats a note has several positions; use the first one.
         const whole = Array.isArray(abc.currentTrackWholeNotes) ? abc.currentTrackWholeNotes[0] : abc.currentTrackWholeNotes;
         const mm = classes.match(/abcjs-mm(\d+)/);
         if (typeof whole !== 'number' || !mm) return;
         const shift = !!ev?.shiftKey;
-        clickRef.current({ whole, measure: Number(mm[1]) + 1, startChar: abc.startChar ?? -1, shift });
+        noteClicked.current = true;
+        clickRef.current({ whole, measure: Number(mm[1]) + 1, startChar: abc.startChar ?? -1, shift, dragStep: step });
       }) as unknown as ClickListener,
     });
     let width = DEFAULT_STAFFWIDTH;
@@ -339,11 +360,14 @@ export default function App() {
         if (host?.classList.contains('abcjs-container')) host.style.paddingBottom = `${(h / w) * 100}%`;
       }
     }
+    // Dragging makes abcjs focus notes and move them with the arrow keys itself;
+    // the arrow keys already have their own meaning here.
+    root.querySelectorAll('[selectable][tabindex]').forEach((x) => x.removeAttribute('tabindex'));
     // setUpAudio annotates each note with its position, which makes click-to-play work.
     t.setUpAudio({});
     tuneRef.current = t;
     setTune(t);
-  }, [parsed.abc, score.transpose]);
+  }, [parsed.abc, score.transpose, editing]);
 
   const player = () => (playerRef.current ??= new Player());
 
@@ -353,11 +377,13 @@ export default function App() {
   };
 
   // Stop the sound and the highlighting; keeps the paused position.
-  const halt = useCallback(() => {
+  // `keepLit` leaves the current notes lit, to show where playback paused.
+  const halt = useCallback((keepLit = false) => {
     playerRef.current?.stop();
     timingRef.current?.stop();
-    clearHighlight();
+    if (!keepLit) clearHighlight();
     setPlaying(false);
+    setLoading(false);
   }, []);
 
   // Full stop: the next play starts from the beginning (or the range start).
@@ -453,8 +479,9 @@ export default function App() {
       setPausedAt(null);
       setLoading(true);
       const qpm = bpm;
+      let started: boolean;
       try {
-        await player().play({
+        started = await player().play({
           tune,
           mix,
           tempo: qpm,
@@ -478,6 +505,8 @@ export default function App() {
         setToast(`載入音色失敗：${(err as Error).message}`);
         return;
       }
+      // Stopped, or another play started, while the instruments loaded.
+      if (!started) return;
       setLoading(false);
       setPlaying(true);
 
@@ -519,16 +548,24 @@ export default function App() {
 
   const pause = () => {
     const pos = playerRef.current?.position() ?? 0;
-    halt();
+    halt(true);
     setPausedAt(pos);
   };
 
   // Click: put the caret on the note. Shift+click (or the touch "extend" button):
   // select whole measures from the caret's measure to the clicked one.
-  clickRef.current = ({ whole, measure, startChar, shift }) => {
+  clickRef.current = ({ whole, measure, startChar, shift, dragStep }) => {
     if (editing && !shift && !extendNext) {
       const hit = E.abcToSrc(parsed.lineMap, startChar);
       if (hit) {
+        // Dragged down by `dragStep` lines and spaces (drum parts don't move this way).
+        if (dragStep && !isDrums(score.voices[hit.voice]?.instrument)) {
+          const moved = E.moveSteps(env, hit, -dragStep);
+          if (moved) {
+            apply(moved, hit);
+            return;
+          }
+        }
         setSel(hit);
         preview(hit);
       }
@@ -546,6 +583,7 @@ export default function App() {
     setExtendNext(false);
     loopRef.current = { ...loopRef.current, rangeWhole: null };
     setPausedAt(null);
+    clearHighlight();
     if (playerRef.current?.playing) void play(whole);
   };
 
@@ -553,6 +591,39 @@ export default function App() {
     setRange(null);
     setExtendNext(false);
   };
+
+  // A click on the score's empty space (not on a note) lets go of everything:
+  // the range, the start point, and the note being edited.
+  const emptyClickRef = useRef<() => void>(() => {});
+  emptyClickRef.current = () => {
+    if (range || extendNext) {
+      clearSelection();
+      loopRef.current = { ...loopRef.current, rangeWhole: null };
+    }
+    if (caret) setCaret(null);
+    if (curSel) setSel(null);
+  };
+  useEffect(() => {
+    const onClick = (me: MouseEvent) => {
+      if (me.shiftKey || me.button !== 0) return;
+      if (!(me.target as Element | null)?.closest?.('.score-pane')) return;
+      // abcjs picks the note nearest the pointer, so the target alone can't tell:
+      // it reports note clicks (on mouseup) before the click event.
+      if (noteClicked.current) return;
+      const t = me.target as Element | null;
+      if (t?.closest('button, a, input, select, textarea, .abcjs-voice-name, .zoom, .chord-ghost, .score-bar, [role="toolbar"]')) return;
+      // Don't undo a text selection drag (e.g. copying lyrics).
+      if (window.getSelection()?.toString()) return;
+      emptyClickRef.current();
+    };
+    const onDown = () => (noteClicked.current = false);
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('click', onClick);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('click', onClick);
+    };
+  }, []);
 
   // ---------- Editing on the staff ----------
 
@@ -640,6 +711,36 @@ export default function App() {
       if (!curSel || curSel.after || !drum) return;
       apply(E.toggleChordStep(ev, curSel, drumStep(drum), inputDur), { voice: curSel.voice, at: curSel.at });
     },
+    // A piano key (sounding pitch) sets the selected note, like a digit; with
+    // Shift it adds or removes that key in the selected chord.
+    piano: (midi: number, chord: boolean) => {
+      const inst = score.voices[curSel?.voice ?? 0]?.instrument ?? 'piano';
+      if (!playing) void player().preview(curSel?.voice ?? 0, inst, midi).catch(() => {});
+      if (!curSel) {
+        setToast('先點一個音，或按「＋」新增一個音');
+        return;
+      }
+      if (selDrums) return;
+      const p = E.spellMidi(midi - score.transpose, ev.ctx.key);
+      if (chord && !curSel.after) {
+        apply(E.toggleChordPitch(ev, curSel, p, inputDur));
+        return;
+      }
+      if (curSel.after) {
+        const r = E.insertDegree(ev, curSel, 1, inputDur, p.d, p.alter);
+        apply(r && r.sel ? { ...r, sel: { ...r.sel, after: true } } : r);
+        return;
+      }
+      apply(E.replaceDegree(ev, curSel, 1, inputDur, p.d, p.alter));
+    },
+    // Add or remove one note of the selected chord, by staff position.
+    chordTone: (d: number) => {
+      if (!curSel || curSel.after || selDrums) return;
+      const p = E.pitchAtStep(ev, curSel, d);
+      const r = E.toggleChordPitch(ev, curSel, p, inputDur);
+      apply(r);
+      if (r && !playing) void player().preview(curSel.voice, score.voices[curSel.voice]?.instrument ?? 'piano', E.midiOf(p.d, p.alter) + score.transpose).catch(() => {});
+    },
     // "+" adds a blank note after the selection (or at the end) and selects it.
     add: () => {
       const r = E.insertDegree(ev, curSel && { voice: curSel.voice, at: curSel.at }, 0, inputDur);
@@ -713,6 +814,18 @@ export default function App() {
     removeVoice: () => curSel && deleteVoice(curSel.voice),
     undo,
     redo,
+  };
+  chordRef.current = {
+    pitches: E.pitchesOf(ev, curSel),
+    // Named as it sounds, like the piano keys.
+    name: (d) => {
+      if (!curSel) return '';
+      const p = E.pitchAtStep(ev, curSel, d);
+      const s = score.transpose ? E.spellMidi(E.midiOf(p.d, p.alter) + score.transpose, ev.ctx.key) : p;
+      const acc = s.alter > 0 ? '♯'.repeat(s.alter) : '♭'.repeat(-s.alter);
+      return `${'CDEFGAB'[((s.d % 7) + 7) % 7]}${acc}${Math.floor(s.d / 7)}`;
+    },
+    add: edit.chordTone,
   };
 
   /** Delete a whole voice (undoable). */
@@ -819,6 +932,113 @@ export default function App() {
       else if (r.bottom > bottom) pane.scrollBy({ top: r.bottom - bottom, behavior: 'smooth' });
     }
   }, [tune, editing, curSel?.at, curSel?.voice, curSel?.after, pending, parsed.lineMap]);
+
+  // Hovering above or below the selected note shows a faint note there, drawn on
+  // the staff with ledger lines; clicking it adds that note to the chord (mouse
+  // only: touch screens have no hover).
+  useEffect(() => {
+    const root = scoreRef.current;
+    if (!root || !editing || !curSel || curSel.after || selDrums) return;
+    const NS = 'http://www.w3.org/2000/svg';
+    const STEP = 3.875; // one line-or-space in abcjs's SVG units
+    let ghost: SVGGElement | null = null;
+    let target: number | null = null;
+    const hide = () => {
+      target = null;
+      ghost?.remove();
+      ghost = null;
+      root.classList.remove('chord-hover');
+    };
+    const heads = () =>
+      [...root.querySelectorAll<SVGGraphicsElement>('.legato-editsel')].flatMap((g) =>
+        g.matches('.abcjs-notehead') ? [g] : [...g.querySelectorAll<SVGGraphicsElement>('.abcjs-notehead')],
+      );
+    const onMove = (e: MouseEvent) => {
+      const hs = heads();
+      const pitches = chordRef.current.pitches;
+      const svg = hs[0]?.ownerSVGElement;
+      const ctm = svg?.getScreenCTM();
+      if (!hs.length || !pitches.length || !svg || !ctm || e.buttons) return hide();
+      const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+      const boxes = hs.map((h) => h.getBBox());
+      const left = Math.min(...boxes.map((b) => b.x));
+      const right = Math.max(...boxes.map((b) => b.x + b.width));
+      if (pt.x < left - 4 || pt.x > right + 4) return hide();
+      // The lowest head is pitches[0]; count steps up from it.
+      const lowIdx = boxes.reduce((a, b, i) => (b.y > boxes[a].y ? i : a), 0);
+      const low = boxes[lowIdx];
+      const lowEl = hs[lowIdx];
+      const lowY = low.y + low.height / 2;
+      const k = Math.round((lowY - pt.y) / STEP);
+      if (Math.abs(k) > 14) return hide(); // stay near this staff
+      const d = pitches[0].d + k;
+      if (pitches.some((p) => p.d === d)) return hide();
+      if (target === d && ghost) return;
+      hide();
+      target = d;
+      root.classList.add('chord-hover');
+      const y = lowY - k * STEP;
+
+      // The staff this note sits on: of this system's staves, the nearest one.
+      const line = hs[0].closest('[class*="abcjs-l"]')?.getAttribute('class')?.match(/abcjs-l(\d+)/)?.[1];
+      const staves = [...svg.querySelectorAll<SVGGraphicsElement>(`.abcjs-staff${line ? `.abcjs-l${line}` : ''}`)].map((s) => s.getBBox());
+      const dist = (b: DOMRect) => (lowY < b.y ? b.y - lowY : lowY > b.y + b.height ? lowY - b.y - b.height : 0);
+      const staff = staves.sort((a, b) => dist(a) - dist(b))[0];
+
+      const g = document.createElementNS(NS, 'g');
+      g.setAttribute('class', 'chord-ghost');
+      if (staff) {
+        const top = staff.y;
+        const bottom = staff.y + staff.height;
+        const ledgers: number[] = [];
+        for (let ly = top - 2 * STEP; ly >= y - STEP / 2; ly -= 2 * STEP) ledgers.push(ly);
+        for (let ly = bottom + 2 * STEP; ly <= y + STEP / 2; ly += 2 * STEP) ledgers.push(ly);
+        for (const ly of ledgers) {
+          const l = document.createElementNS(NS, 'line');
+          l.setAttribute('x1', String(low.x - 3));
+          l.setAttribute('x2', String(low.x + low.width + 3));
+          l.setAttribute('y1', String(ly));
+          l.setAttribute('y2', String(ly));
+          l.setAttribute('class', 'chord-ghost-ledger');
+          g.appendChild(l);
+        }
+      }
+      const head = lowEl.cloneNode(true) as SVGGraphicsElement;
+      head.removeAttribute('class');
+      head.setAttribute('class', 'chord-ghost-head');
+      head.setAttribute('transform', `translate(0 ${y - lowY})`);
+      g.appendChild(head);
+      const label = document.createElementNS(NS, 'text');
+      label.setAttribute('x', String(right + 5));
+      label.setAttribute('y', String(y + 3));
+      label.setAttribute('class', 'chord-ghost-label');
+      label.textContent = `＋ ${chordRef.current.name(d)}`;
+      g.appendChild(label);
+      (lowEl.parentNode?.parentNode ?? svg).appendChild(g);
+      ghost = g;
+    };
+    const onDown = (e: MouseEvent) => {
+      if (target === null || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const d = target;
+      hide();
+      noteClicked.current = true; // not a click on empty space
+      chordRef.current.add(d);
+    };
+    root.addEventListener('mousemove', onMove);
+    root.addEventListener('mouseleave', hide);
+    root.addEventListener('mousedown', onDown, true);
+    const pane = root.closest('.score-pane');
+    pane?.addEventListener('scroll', hide);
+    return () => {
+      root.removeEventListener('mousemove', onMove);
+      root.removeEventListener('mouseleave', hide);
+      root.removeEventListener('mousedown', onDown, true);
+      pane?.removeEventListener('scroll', hide);
+      hide();
+    };
+  }, [tune, editing, curSel?.at, curSel?.voice, curSel?.after, selDrums]);
 
   // Entering edit mode selects nothing, so the view stays put; typing without a
   // selection continues at the end of the first voice.
@@ -1177,6 +1397,12 @@ export default function App() {
             <div ref={scoreRef} />
           </div>
         </section>
+        {editing && !selDrums && (
+          <PianoKeys
+            active={E.pitchesOf(env, curSel).map((p) => E.midiOf(p.d, p.alter) + score.transpose)}
+            onKey={edit.piano}
+          />
+        )}
       </main>
 
       {voiceMenu && score.voices[voiceMenu.voice] && (

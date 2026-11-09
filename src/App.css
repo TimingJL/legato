@@ -180,6 +180,141 @@ input.rename {
   overflow: auto;
   background: var(--paper);
 }
+
+/* The faint note shown above or below the selected note: click to add it to the chord. */
+.chord-hover,
+.chord-hover * {
+  cursor: pointer !important;
+}
+.chord-ghost {
+  pointer-events: none;
+}
+.chord-ghost-head {
+  fill: var(--accent);
+  opacity: 0.5;
+}
+.chord-ghost-ledger {
+  stroke: var(--accent);
+  stroke-width: 0.8;
+  opacity: 0.6;
+}
+.chord-ghost-label {
+  font-size: 9px;
+  font-family: system-ui, sans-serif;
+  fill: var(--accent-ink);
+  stroke: none;
+}
+
+/* On-screen piano under the staff while editing. */
+.piano {
+  position: relative;
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+/* Open: the toggle is a small tab on the piano's top edge, so it takes no row. */
+.piano.open .piano-toggle {
+  position: absolute;
+  left: 12px;
+  bottom: 100%;
+  width: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  background: var(--surface);
+}
+.piano.open .piano-scroll {
+  padding-top: 8px;
+}
+.piano-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 0;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+}
+.piano-toggle:hover {
+  color: var(--text);
+}
+.piano-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 8px 8px;
+  scrollbar-width: thin;
+}
+.piano-keys {
+  position: relative;
+  height: 96px;
+  margin: 0 auto;
+}
+.piano-white,
+.piano-black {
+  position: absolute;
+  top: 0;
+  padding: 0;
+  min-width: 0;
+  border-radius: 0 0 5px 5px;
+  cursor: pointer;
+  touch-action: pan-x;
+}
+.piano-white {
+  width: 28px;
+  height: 96px;
+  background: #fff;
+  border: 1px solid #c9c4ba;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.piano-black {
+  width: 18px;
+  height: 58px;
+  background: #2a2825;
+  border: 1px solid #111;
+  z-index: 1;
+}
+.piano-white:hover {
+  background: #f1efea;
+}
+.piano-black:hover {
+  background: #45423d;
+}
+.piano-white.on,
+.piano-black.on {
+  background: var(--accent);
+  border-color: var(--accent-ink);
+}
+.piano-label {
+  font-size: 10px;
+  color: #8a857c;
+  padding-bottom: 4px;
+  pointer-events: none;
+}
+.piano-label.c {
+  color: #3d3a35;
+  font-weight: 600;
+}
+.piano-white.on .piano-label,
+.piano-white.on .piano-label.c {
+  color: var(--on-accent);
+}
+@media (max-width: 600px) {
+  .piano-keys,
+  .piano-white {
+    height: 76px;
+  }
+  .piano-black {
+    height: 46px;
+  }
+}
 .hint {
   margin: 10px 16px 0;
   font-size: 12px;
@@ -760,7 +895,8 @@ button.import {
 .zoom.floating {
   position: fixed;
   right: 18px;
-  bottom: 18px;
+  /* Above the on-screen piano while it is showing. */
+  bottom: calc(18px + var(--piano-h, 0px));
   z-index: 5;
   border-radius: 999px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
