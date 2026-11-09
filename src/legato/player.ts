@@ -20,11 +20,45 @@ const COMPUTED_LOOPS = new Set([
 type Loop = [number, number] | null;
 
 /** smplr keeps decoded samples on a private player; reach them for loop analysis. */
+function buffersOf(font: Soundfont): Record<string, AudioBuffer | undefined> {
+  return (font as unknown as { player?: { buffers?: Record<string, AudioBuffer | undefined> } }).player?.buffers ?? {};
+}
+
+/** The sample that sounds for `midi`. */
 function sampleBuffer(font: Soundfont, midi: number): AudioBuffer | undefined {
-  const region = font.group.regions.find((r) => r.midiPitch === midi);
-  const buffers = (font as unknown as { player?: { buffers?: Record<string, AudioBuffer | undefined> } }).player
-    ?.buffers;
-  return region?.sampleName ? buffers?.[region.sampleName] : undefined;
+  const region = font.group.regions.find((r) => midi >= (r.midiLow ?? 0) && midi <= (r.midiHigh ?? 127));
+  return region?.sampleName ? buffersOf(font)[region.sampleName] : undefined;
+}
+
+function peakOf(buf: AudioBuffer | undefined): number {
+  let peak = 0;
+  for (let c = 0; c < (buf?.numberOfChannels ?? 0); c++) {
+    const ch = buf!.getChannelData(c);
+    for (let i = 0; i < ch.length; i++) peak = Math.max(peak, Math.abs(ch[i]));
+  }
+  return peak;
+}
+
+/**
+ * Some MusyngKite instruments ship silent or near-silent samples at the ends of
+ * their range (bassoon above G5; oboe, horn and tenor sax above C7; "oohs"
+ * above A6). Those notes borrow the nearest sample that sounds, pitch-shifted.
+ */
+function patchSilentSamples(font: Soundfont) {
+  const buffers = buffersOf(font);
+  const regions = font.group.regions;
+  const peaks = regions.map((r) => peakOf(r.sampleName ? buffers[r.sampleName] : undefined));
+  const sorted = peaks.filter((p) => p > 0).sort((a, b) => a - b);
+  if (!sorted.length) return;
+  const floor = sorted[Math.floor(sorted.length / 2)] * 0.2;
+  const good = regions.filter((_, i) => peaks[i] >= floor);
+  if (!good.length) return;
+  regions.forEach((r, i) => {
+    if (peaks[i] >= floor) return;
+    const near = good.reduce((a, b) => (Math.abs(b.midiPitch - r.midiPitch) < Math.abs(a.midiPitch - r.midiPitch) ? b : a));
+    r.sampleName = near.sampleName;
+    r.midiPitch = near.midiPitch;
+  });
 }
 
 export interface VoiceMix {
@@ -110,7 +144,7 @@ export class Player {
         destination: this.gain(voice),
         loadLoopData: PUBLISHED_LOOPS.has(sf),
         disableScheduler: this.offline,
-      }).load;
+      }).load.then((f) => (patchSilentSamples(f), f));
       p = COMPUTED_LOOPS.has(sf) ? load.then((f) => (this.loops.set(f, new Map()), f)) : load;
       p.catch(() => this.fonts.delete(key));
       this.fonts.set(key, p);

@@ -7,6 +7,7 @@ import { ExportDialog } from './components/ExportDialog';
 import { DRUMS, drumByKey, drumByStep, drumStep, isDrums } from './legato/drums';
 import {
   DownloadIcon,
+  FocusIcon,
   GearIcon,
   MenuIcon,
   MoonIcon,
@@ -38,6 +39,7 @@ import { applyTheme, effectiveTheme, loadTheme, systemPrefersDark, type ThemeCho
 import { LibraryDrawer } from './components/LibraryDrawer';
 import { EditToolbar, DURATIONS } from './components/EditToolbar';
 import { PianoKeys } from './components/PianoKeys';
+import { fixWrappedFields } from './legato/abcFix';
 import * as E from './legato/edit';
 import './App.css';
 
@@ -67,6 +69,23 @@ const BAR_OPTIONS: { id: BarNumbers; label: string }[] = [
   { id: 'line', label: '每行開頭' },
   { id: 'none', label: '不顯示' },
 ];
+
+// How measures are laid out in lines: fit the screen, as the text is written, or N per line.
+type Layout = 'auto' | 'source' | number;
+const LAYOUT_KEY = 'legato:layout';
+const LAYOUT_COUNTS = [2, 3, 4, 5, 6, 8];
+function initialLayout(): Layout {
+  try {
+    const v = localStorage.getItem(LAYOUT_KEY);
+    if (v === 'source') return v;
+    if (LAYOUT_COUNTS.includes(Number(v))) return Number(v);
+  } catch {
+    /* storage unavailable */
+  }
+  return 'auto';
+}
+/** abcjs `lineBreaks`: break after every `n`th measure (0-based measure indexes). */
+const breaksEvery = (n: number) => Array.from({ length: 2000 }, (_, i) => (i + 1) * n - 1);
 
 function initialBars(): BarNumbers {
   try {
@@ -122,6 +141,18 @@ function headerNotes(src: string): string[] {
   return notes;
 }
 
+/** The text without the leading `//` lines that `headerNotes` reads. */
+function dropHeaderNotes(src: string): string {
+  const lines = src.split('\n');
+  let i = 0;
+  while (i < lines.length && !lines[i].trim()) i++;
+  const start = i;
+  while (i < lines.length && lines[i].trim().startsWith('//')) i++;
+  if (i === start) return src;
+  while (i < lines.length && !lines[i].trim()) i++;
+  return [...lines.slice(0, start), ...lines.slice(i)].join('\n');
+}
+
 export default function App() {
   const [lib, setLib] = useState<Library>(initialLibrary);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -131,6 +162,9 @@ export default function App() {
   const [exportOther, setExportOther] = useState<{ id: string; src: string } | null>(null);
   const [concert, setConcert] = useState(false);
   const [barNumbers, setBarNumbers] = useState<BarNumbers>(initialBars);
+  const [layout, setLayout] = useState<Layout>(initialLayout);
+  // With the "fit the screen" layout: how wide to draw a line (SVG units at 100%).
+  const [fitWidth, setFitWidth] = useState(DEFAULT_STAFFWIDTH);
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
   // Re-render when the system theme flips while following it.
   const [, setSystemDark] = useState(systemPrefersDark);
@@ -153,6 +187,13 @@ export default function App() {
   const [practice, setPractice] = useState<Practice[]>([]);
   const [tune, setTune] = useState<TuneObject | null>(null);
   const [toast, setToast] = useState('');
+  // A button on the toast; shown only with the message it was set for.
+  const [toastAction, setToastAction] = useState<{ for: string; label: string; run: () => void } | null>(null);
+  const [notesOpen, setNotesOpen] = useState(false);
+  // While playing: keep scrolling the score to the notes being played.
+  const [follow, setFollow] = useState(false);
+  const followRef = useRef(false);
+  followRef.current = follow;
   const [importing, setImporting] = useState<string | null>(null);
   // Editing on the staff: on/off, the selected note, and the length new notes get.
   const [editing, setEditing] = useState(false);
@@ -251,6 +292,13 @@ export default function App() {
       /* storage unavailable */
     }
   }, [barNumbers]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAYOUT_KEY, String(layout));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [layout]);
   // Another tab changed the library: take its data, keep this tab's open score.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
@@ -296,8 +344,26 @@ export default function App() {
   useEffect(() => {
     const root = scoreRef.current;
     if (!root) return;
-    // Fixed layout; zoom just scales the whole picture (see the .score width below).
+    // "Fit the screen": abcjs picks the line breaks for a line as wide as the pane
+    // (zoom changes that width). Otherwise the layout is fixed and zoom just scales
+    // the whole picture (see the .score width below).
+    const lines =
+      layout === 'auto'
+        ? { wrap: { minSpacing: 1.8, maxSpacing: 2.7, minSpacingLimit: 1.6, preferredMeasuresPerLine: 0 } }
+        : typeof layout === 'number'
+          ? // One list of break points per section of the tune.
+            { lineBreaks: [breaksEvery(layout)] as unknown as number[] }
+          : {};
+    const reflowed =
+      layout === 'source' ? {} : {
+            afterParsing: (tune: TuneObject) => {
+              fixWrappedFields(tune, parsed.abc);
+              return tune;
+            },
+          };
     const render = (staffwidth: number) => abcjs.renderAbc(root, parsed.abc, {
+      ...lines,
+      ...reflowed,
       staffwidth,
       responsive: 'resize',
       add_classes: true,
@@ -326,7 +392,7 @@ export default function App() {
         clickRef.current({ whole, measure: Number(mm[1]) + 1, startChar: abc.startChar ?? -1, shift, dragStep: step });
       }) as unknown as ClickListener,
     });
-    let width = DEFAULT_STAFFWIDTH;
+    let width = layout === 'auto' ? fitWidth : DEFAULT_STAFFWIDTH;
     let [t] = render(width);
     // abcjs doesn't squeeze a line that holds more than fits (e.g. 7 dense measures
     // on one line): the overflow is drawn past the right edge and clipped. Widen the
@@ -367,7 +433,22 @@ export default function App() {
     t.setUpAudio({});
     tuneRef.current = t;
     setTune(t);
-  }, [parsed.abc, score.transpose, editing]);
+  }, [parsed.abc, score.transpose, editing, layout, fitWidth]);
+
+  // "Fit the screen": follow the pane's width (and the zoom) to know how wide a line is.
+  useEffect(() => {
+    const box = scoreRef.current?.parentElement;
+    if (layout !== 'auto' || !box) return;
+    const measure = () => {
+      // abcjs adds 15 units of padding on each side; steps of 16 avoid redrawing for tiny changes.
+      const w = Math.max(300, Math.round((box.clientWidth / zoom - 30) / 16) * 16);
+      setFitWidth(w);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [layout, zoom]);
 
   const player = () => (playerRef.current ??= new Player());
 
@@ -375,6 +456,37 @@ export default function App() {
     highlighted.current.forEach((els) => els.forEach((e) => e.classList.remove('playing', 'playing-rest')));
     highlighted.current.clear();
   };
+
+  // Bring the lit notes into view. `onlyIfNeeded`: leave the view alone while they
+  // are comfortably visible (used while following, so the page doesn't jitter).
+  const scrollToPlaying = useCallback((onlyIfNeeded: boolean) => {
+    const els = [...highlighted.current.values()].flat().filter((e) => e.isConnected);
+    const pane = scoreRef.current?.closest<HTMLElement>('.score-pane');
+    if (!els.length || !pane) return false;
+    const rs = els.map((e) => e.getBoundingClientRect());
+    const top = Math.min(...rs.map((r) => r.top));
+    const bottom = Math.max(...rs.map((r) => r.bottom));
+    const left = Math.min(...rs.map((r) => r.left));
+    const right = Math.max(...rs.map((r) => r.right));
+    // On phones the page scrolls instead of the score pane.
+    const inPane = pane.scrollHeight > pane.clientHeight + 1;
+    const pr = pane.getBoundingClientRect();
+    const bar = pane.querySelector('.score-bar')?.getBoundingClientRect().height ?? 0;
+    const viewTop = (inPane ? pr.top : Math.max(pr.top, 0)) + bar;
+    const viewBottom = inPane ? pr.bottom : window.innerHeight;
+    const h = viewBottom - viewTop;
+    const fitsV = top >= viewTop && bottom <= viewTop + h * 0.85;
+    const fitsH = left >= pr.left && right <= pr.right;
+    const dy = onlyIfNeeded && fitsV ? 0 : (top + bottom) / 2 - (viewTop + h * 0.4);
+    const dx = onlyIfNeeded && fitsH ? 0 : fitsH ? 0 : (left + right) / 2 - (pr.left + pr.right) / 2;
+    if (inPane) {
+      if (dx || dy) pane.scrollBy({ top: dy, left: dx, behavior: 'smooth' });
+    } else {
+      if (dy) window.scrollBy({ top: dy, behavior: 'smooth' });
+      if (dx) pane.scrollBy({ left: dx, behavior: 'smooth' });
+    }
+    return true;
+  }, []);
 
   // Stop the sound and the highlighting; keeps the paused position.
   // `keepLit` leaves the current notes lit, to show where playback paused.
@@ -534,6 +646,7 @@ export default function App() {
             group.forEach((el) => el.classList.add(cls));
             highlighted.current.set(v, [...group]);
           }
+          if (followRef.current) scrollToPlaying(true);
           return undefined;
         },
       });
@@ -541,8 +654,20 @@ export default function App() {
       const fromSeconds = (from * 240) / qpm;
       window.setTimeout(() => timing.start(fromSeconds, 'seconds'), player().leadIn() * 1000);
     },
-    [tune, mix, bpm, score.transpose, parsed.writtenOffsets, halt],
+    [tune, mix, bpm, score.transpose, parsed.writtenOffsets, halt, scrollToPlaying],
   );
+
+  // Scrolling the score by hand stops following the playback.
+  useEffect(() => {
+    if (!follow) return;
+    const off = () => setFollow(false);
+    window.addEventListener('wheel', off, { passive: true });
+    window.addEventListener('touchmove', off, { passive: true });
+    return () => {
+      window.removeEventListener('wheel', off);
+      window.removeEventListener('touchmove', off);
+    };
+  }, [follow]);
   const playRef = useRef(play);
   playRef.current = play;
 
@@ -721,7 +846,7 @@ export default function App() {
         return;
       }
       if (selDrums) return;
-      const p = E.spellMidi(midi - score.transpose, ev.ctx.key);
+      const p = E.spellMidi(midi - score.transpose, E.keyAt(ev, curSel));
       if (chord && !curSel.after) {
         apply(E.toggleChordPitch(ev, curSel, p, inputDur));
         return;
@@ -812,16 +937,28 @@ export default function App() {
       setToast(`已新增聲部「${name}」`);
     },
     removeVoice: () => curSel && deleteVoice(curSel.voice),
+    keyFrom: (key: string | null) => {
+      const m = curSel && E.measureOf(env, curSel);
+      if (!m) return;
+      const r = E.setKeyFrom(env, m, key, curSel);
+      if (!r) return;
+      apply(r);
+      setToast(key ? `從第 ${m} 小節開始改成 ${key.replace('b', '♭').replace('#', '♯')} 的調號` : `已取消第 ${m} 小節的換調`);
+    },
     undo,
     redo,
   };
+  const selMeasure = curSel ? E.measureOf(env, curSel) : null;
+  const keyHere = selMeasure ? { measure: selMeasure, ...E.keyInfoAt(env, selMeasure) } : undefined;
+  // The key the selected note reads in (a key change part-way through counts).
+  const selKey = curSel ? parseKey(E.keyNameAt(env, curSel)) : origKey;
   chordRef.current = {
     pitches: E.pitchesOf(ev, curSel),
     // Named as it sounds, like the piano keys.
     name: (d) => {
       if (!curSel) return '';
       const p = E.pitchAtStep(ev, curSel, d);
-      const s = score.transpose ? E.spellMidi(E.midiOf(p.d, p.alter) + score.transpose, ev.ctx.key) : p;
+      const s = score.transpose ? E.spellMidi(E.midiOf(p.d, p.alter) + score.transpose, E.keyAt(ev, curSel)) : p;
       const acc = s.alter > 0 ? '♯'.repeat(s.alter) : '♭'.repeat(-s.alter);
       return `${'CDEFGAB'[((s.d % 7) + 7) % 7]}${acc}${Math.floor(s.d / 7)}`;
     },
@@ -1049,7 +1186,7 @@ export default function App() {
   keysRef.current = (e) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.closest('input, textarea, select, [contenteditable]') || t.closest('[role="dialog"]'))) return;
-    if (settingsOpen || libraryOpen || exportOpen) return;
+    if (settingsOpen || libraryOpen || exportOpen || notesOpen) return;
     // Undo / redo work in every mode (voice changes from the score menu are undoable too).
     const mod = e.metaKey || e.ctrlKey;
     if (mod && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
@@ -1093,10 +1230,18 @@ export default function App() {
   useEffect(() => () => stop(), [stop]);
 
   useEffect(() => {
+    if (!notesOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setNotesOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [notesOpen]);
+
+  useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(''), Math.max(2500, toast.length * 120));
+    const least = toastAction?.for === toast ? 7000 : 2500;
+    const t = window.setTimeout(() => setToast(''), Math.max(least, toast.length * 120));
     return () => window.clearTimeout(t);
-  }, [toast]);
+  }, [toast, toastAction]);
 
   const commitBpm = (value: number) => {
     setBpmDraft(null);
@@ -1174,7 +1319,10 @@ export default function App() {
     }
     setImporting(null);
     setLib((l) => actions.addScore(l, l.current.projectId, outcome.text));
-    setToast(outcome.message);
+    const n = headerNotes(outcome.text).length + parseLegato(outcome.text).errors.length;
+    const message = n ? `${outcome.message}（有 ${n} 個提醒）` : outcome.message;
+    setToast(message);
+    setToastAction(n ? { for: message, label: '查看', run: () => setNotesOpen(true) } : null);
   };
   const onImportRef = useRef(onImport);
   onImportRef.current = onImport;
@@ -1223,8 +1371,9 @@ export default function App() {
     };
   }, []);
 
+  const warnCount = notes.length + parsed.errors.length;
   const warnings =
-    notes.length > 0 || parsed.errors.length > 0 ? (
+    warnCount > 0 ? (
       <ul className="errors">
         {notes.map((n) => (
           <li key={`n:${n}`}>{n}</li>
@@ -1261,6 +1410,27 @@ export default function App() {
               <StopIcon />
             </button>
           )}
+          {(playing || pausedAt !== null) && (
+            <button
+              className={follow && playing ? 'icon follow on' : 'icon follow'}
+              aria-pressed={follow && playing}
+              onClick={() => {
+                if (follow && playing) return setFollow(false);
+                scrollToPlaying(false);
+                if (playing) setFollow(true);
+              }}
+              aria-label="找到播放位置"
+              title={
+                follow && playing
+                  ? '跟著播放位置捲動中（再按一下停止跟隨）'
+                  : playing
+                    ? '找到播放位置，並自動跟著捲動'
+                    : '找到暫停的位置'
+              }
+            >
+              <FocusIcon />
+            </button>
+          )}
           <button className="chip" onClick={() => setSettingsOpen(true)} title="播放與聲部設定">
             <span>♩ = {bpm}</span>
             <span className="sep">·</span>
@@ -1274,6 +1444,16 @@ export default function App() {
               </>
             )}
           </button>
+          {warnCount > 0 && (
+            <button
+              className="icon notes-btn"
+              onClick={() => setNotesOpen(true)}
+              aria-label={`${warnCount} 個提醒`}
+              title={`這份譜有 ${warnCount} 個提醒`}
+            >
+              ⚠<span className="badge">{warnCount}</span>
+            </button>
+          )}
           <button
             className="icon"
             onClick={() => setTheme(effectiveTheme(theme) === 'dark' ? 'light' : 'dark')}
@@ -1300,7 +1480,6 @@ export default function App() {
       </header>
 
       <main className="workspace">
-        {warnings}
         <section className="score-pane">
           <div className="score-bar">
             {activeRange ? (
@@ -1366,11 +1545,12 @@ export default function App() {
                 keyLabel={
                   // Digits are scale degrees of the part as written, so name the key the
                   // selected voice reads in (a B♭ trumpet in a C-major piece reads D major).
-                  origKey && curSel
-                    ? keyName(origKey.pc + score.transpose + (parsed.writtenOffsets[curSel.voice] ?? 0), origKey.minor)
+                  selKey && curSel
+                    ? keyName(selKey.pc + score.transpose + (parsed.writtenOffsets[curSel.voice] ?? 0), selKey.minor)
                     : currentKeyName
                 }
                 voiceName={curSel && score.voices.length > 1 ? score.voices[curSel.voice]?.name : undefined}
+                keyHere={selDrums ? undefined : keyHere}
                 onDone={() => setEditing(false)}
               />
             )}
@@ -1393,7 +1573,10 @@ export default function App() {
             </button>
           </div>
           {/* abcjs rewrites the style of the element it renders into, so zoom goes on a wrapper. */}
-          <div className="score" style={{ width: `${zoom * (narrow ? 1 : PANE_FRACTION_AT_100) * 100}%` }}>
+          <div
+            className="score"
+            style={{ width: `${(layout === 'auto' ? 1 : zoom) * (narrow ? 1 : PANE_FRACTION_AT_100) * 100}%` }}
+          >
             <div ref={scoreRef} />
           </div>
         </section>
@@ -1600,6 +1783,44 @@ export default function App() {
         </section>
 
         <section className="setting-group">
+          <h3>每行幾小節</h3>
+          <div className="segmented" role="group" aria-label="每行幾小節">
+            {(
+              [
+                { id: 'auto', label: '自動', on: layout === 'auto', pick: (): Layout => 'auto' },
+                {
+                  id: 'fixed',
+                  label: '固定',
+                  on: typeof layout === 'number',
+                  pick: (): Layout => (typeof layout === 'number' ? layout : 4),
+                },
+                { id: 'source', label: '照原始文字', on: layout === 'source', pick: (): Layout => 'source' },
+              ] as const
+            ).map((o) => (
+              <button key={o.id} className={o.on ? 'on' : ''} aria-pressed={o.on} onClick={() => setLayout(o.pick())}>
+                {o.label}
+              </button>
+            ))}
+          </div>
+          {typeof layout === 'number' && (
+            <div className="segmented small layout-counts" role="group" aria-label="每行小節數">
+              {LAYOUT_COUNTS.map((n) => (
+                <button key={n} className={layout === n ? 'on' : ''} aria-pressed={layout === n} onClick={() => setLayout(n)}>
+                  {n}
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="setting-note">
+            {layout === 'auto'
+              ? '依螢幕寬度自動排，放大縮小時會重新排。'
+              : layout === 'source'
+                ? '原始文字裡一行音符，就是譜上的一行。'
+                : `每行固定 ${layout} 小節；太擠時可以縮小或改用「自動」。`}
+          </p>
+        </section>
+
+        <section className="setting-group">
           <div className="group-head">
             <h3>聲部</h3>
             <button className="link" onClick={resetMix}>音量全部還原</button>
@@ -1718,7 +1939,68 @@ export default function App() {
         onMessage={setToast}
       />
 
-      {toast && <div className="toast">{toast}</div>}
+      <div className={`modal-root ${notesOpen ? 'open' : ''}`} inert={!notesOpen}>
+        <div className="modal-backdrop" onClick={() => setNotesOpen(false)} />
+        <div className="modal notes-dialog" role="dialog" aria-modal="true" aria-label="提醒">
+          <header className="modal-head">
+            <div className="modal-title">
+              <h2>提醒</h2>
+              <span className="modal-sub">{title}</span>
+            </div>
+            <button className="icon" onClick={() => setNotesOpen(false)} aria-label="關閉">
+              ✕
+            </button>
+          </header>
+          <div className="modal-body">
+            {warnCount ? (
+              <ul className="notes-list">
+                {notes.map((n) => (
+                  <li key={`n:${n}`}>{n}</li>
+                ))}
+                {parsed.errors.map((e) => (
+                  <li key={`e:${e}`} className="error">
+                    {e}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="setting-note">這份譜沒有提醒。</p>
+            )}
+            {notes.length > 0 && (
+              <p className="setting-note">匯入時留下的提醒，寫在原始文字最上面（「//」開頭的幾行）。看過就可以刪掉。</p>
+            )}
+          </div>
+          {notes.length > 0 && (
+            <footer className="modal-foot">
+              <span />
+              <button
+                onClick={() => {
+                  setSrc(dropHeaderNotes(src));
+                  setNotesOpen(false);
+                }}
+              >
+                刪除這些提醒
+              </button>
+            </footer>
+          )}
+        </div>
+      </div>
+
+      {toast && (
+        <div className={toastAction?.for === toast ? 'toast with-action' : 'toast'} role="status">
+          <span>{toast}</span>
+          {toastAction?.for === toast && (
+            <button
+              onClick={() => {
+                toastAction.run();
+                setToast('');
+              }}
+            >
+              {toastAction.label}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

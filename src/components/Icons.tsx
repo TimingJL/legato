@@ -70,6 +70,14 @@ export const StopIcon = () => (
   </svg>
 );
 
+export const FocusIcon = () => (
+  <svg {...base}>
+    <circle cx="12" cy="12" r="7" />
+    <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+    <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+  </svg>
+);
+
 export const ChevronIcon = ({ dir }: { dir: 'up' | 'down' }) => (
   <svg {...base}>
     <path d={dir === 'down' ? 'M6 9l6 6 6-6' : 'M6 15l6-6 6 6'} />

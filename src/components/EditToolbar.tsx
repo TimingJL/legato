@@ -40,11 +40,43 @@ export interface EditActions {
   voice: (dir: 1 | -1) => void;
   addVoice: (instrument: string) => void;
   removeVoice: () => void;
+  /** Change the key from the selected measure on (null: take out the change there). */
+  keyFrom: (key: string | null) => void;
   undo: () => void;
   redo: () => void;
 }
 
+// Key signatures by their sharps and flats (named by the major key).
+const KEY_CHOICES: { key: string; label: string; sig: string }[] = [
+  { key: 'C', label: 'C', sig: '無' },
+  { key: 'G', label: 'G', sig: '1♯' },
+  { key: 'D', label: 'D', sig: '2♯' },
+  { key: 'A', label: 'A', sig: '3♯' },
+  { key: 'E', label: 'E', sig: '4♯' },
+  { key: 'B', label: 'B', sig: '5♯' },
+  { key: 'F#', label: 'F♯', sig: '6♯' },
+  { key: 'F', label: 'F', sig: '1♭' },
+  { key: 'Bb', label: 'B♭', sig: '2♭' },
+  { key: 'Eb', label: 'E♭', sig: '3♭' },
+  { key: 'Ab', label: 'A♭', sig: '4♭' },
+  { key: 'Db', label: 'D♭', sig: '5♭' },
+  { key: 'Gb', label: 'G♭', sig: '6♭' },
+];
+
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+
+/** A key as one of KEY_CHOICES (a minor key shows as its relative major's signature). */
+function normKey(key: string): string {
+  const m = key.trim().match(/^([A-Ga-g])([#b]?)\s*(m(?!aj))?/);
+  if (!m) return 'C';
+  const name = m[1].toUpperCase() + m[2];
+  if (!m[3]) return name;
+  const RELATIVE: Record<string, string> = {
+    A: 'C', E: 'G', B: 'D', 'F#': 'A', 'C#': 'E', 'G#': 'B', 'D#': 'F#',
+    D: 'F', G: 'Bb', C: 'Eb', F: 'Ab', Bb: 'Db', Eb: 'Gb',
+  };
+  return RELATIVE[name] ?? name;
+}
 
 // ---------- Icons (drawn in currentColor) ----------
 
@@ -258,6 +290,8 @@ export function EditToolbar(props: {
   drums?: boolean;
   /** The selected note's voice, offered for deletion. */
   voiceName?: string;
+  /** The selected measure's key: for changing the key from there. */
+  keyHere?: { measure: number; key: string; changesHere: boolean };
   onDone: () => void;
 }) {
   const { edit, inputDur, decorations } = props;
@@ -399,6 +433,56 @@ export function EditToolbar(props: {
         {Icon.trash}
       </Btn>
       <Sep />
+
+      <Menu title="調號：從這一小節開始換調" wide label={<span className="tb-label">♯♭ 調號</span>}>
+        {(close) =>
+          props.keyHere ? (
+            <div className="tb-groups">
+              <p className="tb-menu-title">
+                從第 {props.keyHere.measure} 小節開始換成（所有聲部一起換）：
+              </p>
+              <div className="tb-chips tb-key-chips">
+                {KEY_CHOICES.map((k) => {
+                  const on = normKey(props.keyHere!.key) === k.key;
+                  return (
+                    <button
+                      key={k.key}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={on}
+                      className={on ? 'tb-chip on' : 'tb-chip'}
+                      onMouseDown={keepFocus}
+                      onClick={() => {
+                        edit.keyFrom(k.key);
+                        close();
+                      }}
+                    >
+                      <b>{k.label}</b> <small>{k.sig}</small>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="tb-menu-title tb-menu-note">音符照新的調號讀：沒寫臨時記號的音會跟著變。</p>
+              {props.keyHere.changesHere && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tb-item muted"
+                  onMouseDown={keepFocus}
+                  onClick={() => {
+                    edit.keyFrom(null);
+                    close();
+                  }}
+                >
+                  取消這裡的換調（沿用前面的調號）
+                </button>
+              )}
+            </div>
+          ) : (
+            <p className="tb-menu-title">先點一個音，選好要從哪一小節開始換調。</p>
+          )
+        }
+      </Menu>
 
       <Menu title="新增聲部" wide label={<span className="tb-label">{Icon.staff} 聲部</span>}>
         {(close) => (

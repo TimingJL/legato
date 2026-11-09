@@ -6,6 +6,7 @@
 import { parseLegato, type LineRef, type ParseResult } from './format';
 import { fraction, isMusic, lenMul, lenStr, tokenize, type Tok, type TokKind } from './tokens';
 import { restsAt } from './beam';
+import { isDrums } from './drums';
 
 export * from './tokens';
 
@@ -78,7 +79,16 @@ export interface VTok extends Tok {
   /** Diatonic step of the (first) note, and its sounding alteration. */
   d?: number;
   alter?: number;
+  /** The key in force here (the score's key, or the latest `[K:…]` before it). */
+  key: KeySig;
+  keyName: string;
 }
+
+/** The key named by an inline `[K:…]` field, or null if the token isn't one (or only changes the clef). */
+const inlineKey = (text: string) => {
+  const body = text.match(/^\[K:\s*([^\]]*)\]$/)?.[1];
+  return body?.replace(/\b\w+\s*=\s*\S+/g, '').trim() || null;
+};
 
 export interface Ctx {
   key: KeySig;
@@ -120,9 +130,18 @@ export function voiceTokens(parsed: ParseResult, v: number, ctx: Ctx): VTok[] {
   let tupletLeft = 0;
   let tupletMul = 1;
   let barAcc = new Map<number, number>();
+  let key = ctx.key;
+  let keyName = parsed.score.key;
   voiceLines(parsed, v).forEach(({ start, text }, line) => {
     for (const t of tokenize(text)) {
-      const vt: VTok = { ...t, abs: start + t.start, absEnd: start + t.end, line, lineStart: start, pos, dur: 0, measure };
+      const named = t.kind === 'other' ? inlineKey(text.slice(t.start, t.end)) : null;
+      if (named !== null) {
+        key = keySig(named);
+        keyName = named;
+      }
+      const vt: VTok = {
+        ...t, abs: start + t.start, absEnd: start + t.end, line, lineStart: start, pos, dur: 0, measure, key, keyName,
+      };
       if (t.kind === 'bar') {
         if (inMeasure) measure++;
         inMeasure = false;
@@ -144,7 +163,7 @@ export function voiceTokens(parsed: ParseResult, v: number, ctx: Ctx): VTok[] {
           const d = diatonic(t.letter, t.oct);
           vt.d = d;
           if (t.acc) barAcc.set(d, ACC_ALTER[t.acc]);
-          vt.alter = barAcc.get(d) ?? ctx.key.alters[d % 7];
+          vt.alter = barAcc.get(d) ?? key.alters[d % 7];
         }
         // `Z` is a whole-measure rest, whatever the meter.
         if (t.kind === 'rest' && t.letter === 'Z') mul = (t.len ? Number(t.len) || 1 : 1) * (ctx.meter / ctx.unit);
@@ -275,8 +294,8 @@ function refStep(toks: VTok[], i: number): number | null {
 }
 
 /** Letter step for a scale degree, in the octave nearest `target`. */
-function degreeStep(ctx: Ctx, degree: number, target: number): number {
-  const letter = (ctx.key.doLetter + degree - 1) % 7;
+function degreeStep(key: KeySig, degree: number, target: number): number {
+  const letter = (key.doLetter + degree - 1) % 7;
   return letter + 7 * Math.round((target - letter) / 7);
 }
 
@@ -322,8 +341,8 @@ export function replaceDegree(
     return tail(splice(env.src, t.abs, t.absEnd, `${t.prefix}z${len}`));
   }
   const ref = refStep(toks, i - 1) ?? t.d ?? homeStep(env.parsed, sel.voice);
-  const d = fixedStep ?? degreeStep(env.ctx, degree, ref);
-  const alter = fixedStep !== undefined ? fixedAlter : env.ctx.key.alters[((d % 7) + 7) % 7];
+  const d = fixedStep ?? degreeStep(t.key, degree, ref);
+  const alter = fixedStep !== undefined ? fixedAlter : t.key.alters[((d % 7) + 7) % 7];
   if (t.kind === 'note') {
     const r = setPitch(env, sel, () => ({ d, alter }));
     return r && tail(r.src);
@@ -360,7 +379,8 @@ export function insertDegree(
   if (degree === 0) text = `z${len}`;
   else {
     const ref = f ? refStep(f.toks, f.i) : refStep(toks, toks.length - 1);
-    const s = spell(fixedStep ?? degreeStep(ctx, degree, ref ?? homeStep(parsed, voice)));
+    const key = f?.t.key ?? toks[toks.length - 1]?.key ?? ctx.key;
+    const s = spell(fixedStep ?? degreeStep(key, degree, ref ?? homeStep(parsed, voice)));
     text = `${s.letter}${s.oct}${len}`;
   }
 
@@ -468,7 +488,16 @@ function contextAlter(env: Env, toks: VTok[], i: number, d: number): number {
     const x = toks[j];
     if (x.kind === 'note' && x.d === d && x.acc) return ACC_ALTER[x.acc];
   }
-  return env.ctx.key.alters[((d % 7) + 7) % 7];
+  const key = toks[Math.min(i, toks.length - 1)]?.key ?? env.ctx.key;
+  return key.alters[((d % 7) + 7) % 7];
+}
+
+/** The key in force at the selection (a key change part-way through counts). */
+export function keyAt(env: Env, sel: Sel | null): KeySig {
+  return find(env, sel)?.t.key ?? env.ctx.key;
+}
+export function keyNameAt(env: Env, sel: Sel | null): string {
+  return find(env, sel)?.t.keyName ?? env.parsed.score.key;
 }
 
 /** Spell a MIDI pitch: the key's own note first, then a natural, then sharps in sharp keys and flats otherwise. */
@@ -586,7 +615,7 @@ export function moveSteps(env: Env, sel: Sel, k: number): Edit | null {
 /** The pitch a note at step `d` would have at the selection (key and earlier accidentals). */
 export function pitchAtStep(env: Env, sel: Sel, d: number): Pitch {
   const f = find(env, sel);
-  return { d, alter: f ? contextAlter(env, f.toks, f.i, d) : env.ctx.key.alters[((d % 7) + 7) % 7] };
+  return { d, alter: f ? contextAlter(env, f.toks, f.i, d) : keyAt(env, sel).alters[((d % 7) + 7) % 7] };
 }
 
 /**
@@ -775,7 +804,7 @@ export function pitchOf(env: Env, sel: Sel | null): number | null {
   if (!f || f.t.d === undefined) return null;
   if (f.t.kind === 'chord') {
     const first = tokenize(f.t.inner ?? '').find((x) => x.kind === 'note');
-    const alter = first?.acc ? ACC_ALTER[first.acc] : env.ctx.key.alters[f.t.d % 7];
+    const alter = first?.acc ? ACC_ALTER[first.acc] : f.t.key.alters[f.t.d % 7];
     return midiOf(f.t.d, alter);
   }
   return midiOf(f.t.d, f.t.alter ?? 0);
@@ -934,4 +963,82 @@ export function toggleChordStep(env: Env, sel: Sel, d: number, inputDur?: number
   const tie = t.tie ? '-' : '';
   const text = notes.length === 1 ? `${t.prefix}${notes[0]}${len}${tie}` : `${t.prefix}[${notes.join('')}]${len}${tie}`;
   return { src: splice(env.src, t.abs, t.absEnd, text), sel };
+}
+
+// ---------- Key changes ----------
+
+/** Where measure `m` (0-based) of a voice starts: its `[K:…]` fields and first note. */
+function measureHead(env: Env, toks: VTok[], m: number) {
+  let before = env.parsed.score.key;
+  const keys: VTok[] = [];
+  let first: VTok | null = null;
+  for (const t of toks) {
+    const name = t.kind === 'other' ? inlineKey(env.src.slice(t.abs, t.absEnd)) : null;
+    if (t.measure < m) {
+      if (name !== null) before = name;
+      continue;
+    }
+    if (t.measure > m) break;
+    if (isMusic(t)) {
+      first = t;
+      break;
+    }
+    if (name !== null) keys.push(t);
+  }
+  return { before, keys, first };
+}
+
+/** The key in force at measure `m` (1-based), and whether it changes right there. */
+export function keyInfoAt(env: Env, m: number): { key: string; changesHere: boolean } {
+  const v = env.parsed.score.voices.findIndex((x) => !isDrums(x.instrument));
+  if (v < 0) return { key: env.parsed.score.key, changesHere: false };
+  const h = measureHead(env, voiceTokens(env.parsed, v, env.ctx), m - 1);
+  const last = h.keys[h.keys.length - 1];
+  return last
+    ? { key: inlineKey(env.src.slice(last.abs, last.absEnd)) ?? h.before, changesHere: m > 1 }
+    : { key: h.before, changesHere: false };
+}
+
+/**
+ * Change the key from measure `m` (1-based) on, in every voice (drums have no key);
+ * `key` null takes out the change there, so the earlier key carries on. Measure 1
+ * sets the score's key. Notes keep their letters, so they read in the new key.
+ */
+export function setKeyFrom(env: Env, m: number, key: string | null, sel: Sel | null): Edit | null {
+  const cuts: { from: number; to: number; text: string }[] = [];
+  const cut = (from: number, to: number, text: string) => cuts.push({ from, to, text });
+  const header = m === 1 && key !== null ? key : null;
+  if (header !== null) {
+    const hm = env.src.match(/^([ \t]*key[ \t]*:[ \t]*)(.*)$/im);
+    if (hm && hm.index !== undefined) cut(hm.index + hm[1].length, hm.index + hm[0].length, header);
+    else {
+      const at = env.src.search(/^## /m);
+      cut(Math.max(0, at), Math.max(0, at), `key: ${header}\n`);
+    }
+  }
+  env.parsed.score.voices.forEach((voice, v) => {
+    if (isDrums(voice.instrument)) return;
+    const toks = voiceTokens(env.parsed, v, env.ctx);
+    const h = measureHead(env, toks, m - 1);
+    if (!h.first && !h.keys.length) return;
+    const before = header ?? h.before;
+    const want = key !== null && key !== before && m > 1 ? `[K:${key}]` : null;
+    // A following space goes too, so taking a field out leaves no double space.
+    const end = (t: VTok) => t.absEnd + (env.src[t.absEnd] === ' ' ? 1 : 0);
+    h.keys.forEach((t, k) => {
+      if (k === 0 && want) cut(t.abs, t.absEnd, want);
+      else cut(t.abs, end(t), '');
+    });
+    if (want && !h.keys.length && h.first) cut(h.first.abs, h.first.abs, `${want} `);
+  });
+  if (!cuts.length) return null;
+  cuts.sort((a, b) => b.from - a.from);
+  let src = env.src;
+  for (const c of cuts) src = splice(src, c.from, c.to, c.text);
+  // Keep the selection on the same note.
+  const moved = sel && {
+    ...sel,
+    at: sel.at + cuts.filter((c) => c.to <= sel.at).reduce((s, c) => s + c.text.length - (c.to - c.from), 0),
+  };
+  return { src, sel: moved };
 }

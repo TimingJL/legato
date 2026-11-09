@@ -179,6 +179,35 @@ function guessInstrument(name: string): string {
   return table.find(([re]) => re.test(n))?.[1] ?? 'piano';
 }
 
+/** How long each measure of a part runs (its longest voice), in quarter notes. */
+function measureLengths(part: Element): number[] {
+  let divisions = 1;
+  let meterLen = 4;
+  return children(part, 'measure').map((m) => {
+    const sums = new Map<string, number>();
+    const add = (el: Element, q: number) => {
+      const k = `${text(el, 'staff') || '1'}|${text(el, 'voice') || '1'}`;
+      sums.set(k, (sums.get(k) ?? 0) + q);
+    };
+    for (const el of Array.from(m.children)) {
+      if (el.localName === 'attributes') {
+        divisions = num(el, 'divisions', divisions);
+        const time = child(el, 'time');
+        const beats = text(time, 'beats');
+        const type = text(time, 'beat-type');
+        if (beats && type) meterLen = (Number(beats) * 4) / Number(type);
+      } else if (el.localName === 'note') {
+        if (child(el, 'grace') || child(el, 'cue') || child(el, 'chord')) continue;
+        const measureRest = child(el, 'rest')?.getAttribute('measure') === 'yes';
+        add(el, measureRest ? meterLen : num(el, 'duration') / divisions);
+      } else if (el.localName === 'forward') {
+        add(el, num(el, 'duration') / divisions);
+      }
+    }
+    return Math.max(0, ...sums.values());
+  });
+}
+
 // ---------- conversion ----------
 
 interface VoiceOut {
@@ -219,6 +248,13 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
   let headerMeter = '4/4';
   let headerTempo: number | null = null;
   const voices: VoiceOut[] = [];
+  // Every part gets each measure as long as the longest part has it, so the bar
+  // lines of all parts line up even when one part is short a beat (common after
+  // scanning a PDF).
+  const scoreLengths: number[] = [];
+  for (const part of parts) {
+    measureLengths(part).forEach((q, i) => (scoreLengths[i] = Math.max(scoreLengths[i] ?? 0, q)));
+  }
 
   parts.forEach((part, pi) => {
     const partName = partNames.get(part.getAttribute('id') ?? '') || `聲部 ${pi + 1}`;
@@ -272,10 +308,13 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
     let meterLen = 4; // quarters per measure
     const lastTied = new Map<string, boolean>();
     const pendingDyn = new Map<string, string>(); // staff → !dyn!
+    // Each staff's clef so far: a later change is written where it happens.
+    const curClef = new Map(clefs);
 
     measures.forEach((m, mi) => {
       const events = new Map<string, Event[]>(keys.map((k) => [k, []]));
       const inline: string[] = []; // inline fields for all voices in this measure
+      const staffInline = new Map<string, string[]>(); // clef changes, per staff
       let leftBar = '';
       let rightBar = '|';
 
@@ -283,6 +322,13 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
         switch (el.localName) {
           case 'attributes': {
             divisions = num(el, 'divisions', divisions);
+            for (const c of children(el, 'clef')) {
+              const s = c.getAttribute('number') ?? '1';
+              const name = clefName(c);
+              if (curClef.get(s) === name) continue;
+              curClef.set(s, name);
+              if (mi > 0) staffInline.set(s, [...(staffInline.get(s) ?? []), `[K:clef=${name}]`]);
+            }
             const tr = child(el, 'transpose');
             if (tr) {
               transpose = { diatonic: num(tr, 'diatonic'), chromatic: num(tr, 'chromatic') + 12 * num(tr, 'octave-change') };
@@ -416,9 +462,12 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
         }
       }
 
-      // Pad short voices with rests up to the longest voice in this measure.
+      // Pad short voices with rests up to the longest voice of any part in this measure.
       // (Not up to the meter: a pickup or a final measure may be short on purpose.)
-      const longest = Math.max(0, ...Array.from(events.values()).map((l) => l.reduce((s, e) => s + e.dur, 0)));
+      const longest = Math.max(
+        scoreLengths[mi] ?? 0,
+        ...Array.from(events.values()).map((l) => l.reduce((s, e) => s + e.dur, 0)),
+      );
       const target = longest > 0 ? longest : meterLen;
 
       outs.forEach((out, vi) => {
@@ -459,7 +508,8 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
             lastTied.set(k, prevHeld && (e.tieStart || e.tieStop));
           }
         }
-        out.measures.push(`${leftBar}${inline.join('')}${tokens.join(' ')} ${rightBar}`);
+        const fields = inline.join('') + (staffInline.get(out.key.staff)?.join('') ?? '');
+        out.measures.push(`${leftBar}${fields}${tokens.join(' ')} ${rightBar}`);
         out.lyrics.push(syllables);
       });
     });
@@ -480,6 +530,14 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
   out.push(`meter: ${headerMeter}`);
   out.push(`tempo: ${headerTempo ?? 100}`);
   out.push('', '// 從 MusicXML 匯入');
+
+  // A part that stops early gets rests for the measures the others still have.
+  for (const v of voices) {
+    for (let i = v.measures.length; i < scoreLengths.length; i++) {
+      v.measures.push(`z${lengthSuffix(scoreLengths[i] || 4)} |`);
+      v.lyrics.push([]);
+    }
+  }
 
   for (const v of voices) {
     const attrs = [v.clef !== 'treble' ? `clef: ${v.clef}` : '', `instrument: ${v.instrument}`, v.transposition !== 'C' ? `in: ${v.transposition}` : '']
