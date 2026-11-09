@@ -32,7 +32,15 @@ import {
   type Library,
 } from './legato/library';
 import { Drawer } from './components/Drawer';
-import { importFile, type ImportOutcome } from './legato/importer';
+import {
+  importFile,
+  isScoreImage,
+  pendingRecognition,
+  resumeRecognition,
+  type ImportOutcome,
+  type Route,
+} from './legato/importer';
+import { OMR_URL } from './legato/omr';
 import { measureCount, measureStarts } from './legato/measures';
 import { drawOverlay } from './legato/overlay';
 import { applyTheme, effectiveTheme, loadTheme, systemPrefersDark, type ThemeChoice } from './legato/theme';
@@ -198,6 +206,10 @@ export default function App() {
   const followRef = useRef(false);
   followRef.current = follow;
   const [importing, setImporting] = useState<string | null>(null);
+  const [importProgress, setImportProgress] = useState('');
+  const importAbortRef = useRef<AbortController | null>(null);
+  // An image waiting for the person to pick how it is recognized.
+  const [routeFile, setRouteFile] = useState<File | null>(null);
   // Editing on the staff: on/off, the selected note, and the length new notes get.
   const [editing, setEditing] = useState(false);
   // Phones: 100% fills the screen width (half of a phone is too small to tap notes).
@@ -1189,7 +1201,7 @@ export default function App() {
   keysRef.current = (e) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.closest('input, textarea, select, [contenteditable]') || t.closest('[role="dialog"]'))) return;
-    if (settingsOpen || libraryOpen || exportOpen || notesOpen || infoOpen) return;
+    if (settingsOpen || libraryOpen || exportOpen || notesOpen || infoOpen || routeFile) return;
     // Undo / redo work in every mode (voice changes from the score menu are undoable too).
     const mod = e.metaKey || e.ctrlKey;
     if (mod && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
@@ -1231,6 +1243,13 @@ export default function App() {
   }, [bpm, play]);
 
   useEffect(() => () => stop(), [stop]);
+
+  useEffect(() => {
+    if (!routeFile) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setRouteFile(null);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [routeFile]);
 
   useEffect(() => {
     if (!notesOpen) return;
@@ -1311,14 +1330,45 @@ export default function App() {
 
   const onImport = async (file: File) => {
     if (importing) return;
-    setImporting(file.name);
+    // An image can go to Audiveris (clean scans) or to an AI (casual photos): ask.
+    if (OMR_URL && isScoreImage(file)) {
+      setRouteFile(file);
+      return;
+    }
+    await runImport(file);
+  };
+
+  const chooseRoute = (route: Route) => {
+    const file = routeFile;
+    setRouteFile(null);
+    if (!file) return;
+    // The built-in AI recognizer only exists on the dev server; online, use the person's own AI chat.
+    if (route === 'ai' && !import.meta.env.DEV) {
+      setExternalOpen(true);
+      setToast(`照著步驟複製指令，再把《${file.name}》拖進 AI 對話`);
+      return;
+    }
+    void runImport(file, route);
+  };
+
+  const runImport = (file: File, route?: Route) =>
+    track(file.name, (signal) => importFile(file, setImportProgress, route, signal));
+
+  /** Show the busy banner while `work` runs (cancellable), then add the score it produces. */
+  const track = async (name: string, work: (signal: AbortSignal) => Promise<ImportOutcome>) => {
+    const abort = new AbortController();
+    importAbortRef.current = abort;
+    setImporting(name);
+    setImportProgress('');
     let outcome: ImportOutcome;
     try {
-      outcome = await importFile(file);
+      outcome = await work(abort.signal);
     } catch (err) {
       setImporting(null);
-      setToast((err as Error).message);
+      setToast(abort.signal.aborted ? `已取消辨識《${name}》` : (err as Error).message);
       return;
+    } finally {
+      importAbortRef.current = null;
     }
     setImporting(null);
     setLib((l) => actions.addScore(l, l.current.projectId, outcome.text));
@@ -1329,6 +1379,17 @@ export default function App() {
   };
   const onImportRef = useRef(onImport);
   onImportRef.current = onImport;
+
+  // A recognition still waiting on the server from before a reload: keep waiting for it.
+  const trackRef = useRef(track);
+  trackRef.current = track;
+  const resumedRef = useRef(false);
+  useEffect(() => {
+    if (resumedRef.current) return; // dev StrictMode runs effects twice
+    resumedRef.current = true;
+    const job = pendingRecognition();
+    if (job) void trackRef.current(job.name, (signal) => resumeRecognition(job, setImportProgress, signal));
+  }, []);
 
   // Drop a file anywhere on the page to import it.
   const [dragging, setDragging] = useState(false);
@@ -1692,7 +1753,12 @@ export default function App() {
       {importing && (
         <div className="busy" role="status">
           <span className="spinner" aria-hidden />
-          正在辨識《{importing}》，通常需要 1 到 3 分鐘…
+          {importProgress
+            ? `《${importing}》${importProgress}`
+            : `正在辨識《${importing}》，通常需要 1 到 3 分鐘…`}
+          <button className="ghost small" onClick={() => importAbortRef.current?.abort()}>
+            取消
+          </button>
         </div>
       )}
 
@@ -1960,6 +2026,31 @@ export default function App() {
           apply({ src: next, sel: sel && { ...sel, at: sel.at + shift } });
         }}
       />
+
+      <div className={`modal-root ${routeFile ? 'open' : ''}`} inert={!routeFile}>
+        <div className="modal-backdrop" onClick={() => setRouteFile(null)} />
+        <div className="modal route-dialog" role="dialog" aria-modal="true" aria-label="選擇辨識方式">
+          <header className="modal-head">
+            <div className="modal-title">
+              <h2>這張圖要怎麼辨識？</h2>
+              <span className="modal-sub">{routeFile?.name}</span>
+            </div>
+            <button className="icon" onClick={() => setRouteFile(null)} aria-label="關閉">
+              ✕
+            </button>
+          </header>
+          <div className="modal-body route-choices">
+            <button className="route-choice" onClick={() => chooseRoute('omr')}>
+              <strong>Audiveris 自動辨識</strong>
+              <span>掃描檔、樂譜軟體輸出的圖、清楚的截圖，或正面平拍、光線均勻的照片</span>
+            </button>
+            <button className="route-choice" onClick={() => chooseRoute('ai')}>
+              <strong>AI 轉換</strong>
+              <span>隨手拍的照片：有點歪、有陰影、紙張彎曲也比較能處理</span>
+            </button>
+          </div>
+        </div>
+      </div>
 
       <div className={`modal-root ${notesOpen ? 'open' : ''}`} inert={!notesOpen}>
         <div className="modal-backdrop" onClick={() => setNotesOpen(false)} />

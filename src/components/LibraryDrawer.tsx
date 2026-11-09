@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Drawer } from './Drawer';
 import { actions, scoreTitle, type Library } from '../legato/library';
+import { OMR_URL } from '../legato/omr';
 export function LibraryDrawer(props: {
   open: boolean;
   onClose: () => void;
@@ -67,7 +68,7 @@ export function LibraryDrawer(props: {
         ref={fileRef}
         type="file"
         hidden
-        accept=".txt,.legato,.abc,.musicxml,.mxl,.xml,text/plain,application/pdf,image/jpeg,image/png,image/webp,image/gif"
+        accept=".txt,.legato,.abc,.musicxml,.mxl,.xml,text/plain,application/pdf,image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif"
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = '';
@@ -82,6 +83,16 @@ export function LibraryDrawer(props: {
       </p>
       <p className="drawer-note privacy-note">
         🔒 譜只存在這個瀏覽器，不會上傳雲端；清除瀏覽資料會不見，請記得備份。
+        {OMR_URL && (
+          <>
+            {' '}
+            用 Audiveris 辨識 PDF 或圖片時，檔案會傳到辨識伺服器，一小時內刪除；辨識使用{' '}
+            <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noreferrer">
+              Audiveris
+            </a>
+            （AGPL 開放原始碼）。
+          </>
+        )}
       </p>
       {lib.projects.map((p) => (
         <section className="project" key={p.id}>

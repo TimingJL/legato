@@ -1,0 +1,18 @@
+# /etc/nginx/sites-available/omr  (then: ln -s ../sites-available/omr /etc/nginx/sites-enabled/)
+# Replace omr.example.com with the address you use, e.g. 128-199-1-2.sslip.io,
+# then get the HTTPS certificate with:  certbot --nginx -d omr.example.com
+server {
+    listen 80;
+    server_name omr.example.com;
+
+    # Largest upload; keep in step with MAX_MB in .env.
+    client_max_body_size 40m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_set_header Host $host;
+        # Overwrite (not append): the service limits jobs per address using this header.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

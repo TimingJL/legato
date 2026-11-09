@@ -937,6 +937,33 @@ button.icon.follow.on {
 .notes-dialog {
   width: min(520px, calc(100vw - 32px));
 }
+.route-dialog {
+  width: min(460px, calc(100vw - 32px));
+}
+.route-choices {
+  display: grid;
+  gap: 10px;
+}
+.route-choice {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.route-choice:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.route-choice span {
+  font-size: 13px;
+  color: var(--muted);
+}
 .info-dialog {
   width: min(440px, calc(100vw - 32px));
 }

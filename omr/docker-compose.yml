@@ -1,0 +1,22 @@
+# On the server:  cp .env.example .env  (fill it in)  then  docker compose up -d --build
+# The host's nginx handles HTTPS and forwards to this service (see nginx.conf.example).
+services:
+  omr:
+    build:
+      context: .
+      args:
+        HEAP: ${HEAP:-1200m}
+    restart: unless-stopped
+    environment:
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
+      CONCURRENCY: ${CONCURRENCY:-1}
+      MAX_MB: ${MAX_MB:-40}
+    # The machine also runs CI/CD and other services, so recognition stays small:
+    # a hard memory cap (past it only the recognition is killed), at most CPUS
+    # cores, and a low CPU priority so other work goes first when both are busy.
+    mem_limit: ${MEM_LIMIT:-1800m}
+    cpus: ${CPUS:-1}
+    cpu_shares: 256
+    # Only reachable from this machine (nginx); not open to the internet directly.
+    ports:
+      - "127.0.0.1:${PORT:-8090}:8080"

@@ -3,6 +3,7 @@ import { abcToLegato, isAbc } from './abc';
 // PDFs and images go to the server's recognizer.
 import { checkScore, type ScoreIssue } from './validate';
 import { isMusicXmlFile, musicXmlToLegato, readMusicXml } from './musicxml';
+import { OMR_URL, pendingJob, recognizeScore, waitForJob, type PendingJob } from './omr';
 
 export interface ImportOutcome {
   text: string;
@@ -63,7 +64,52 @@ export function withIssueNotes(text: string, issues: ScoreIssue[], header: strin
   return [`// ${header}`, ...notes, '', text].join('\n');
 }
 
-export async function importFile(file: File): Promise<ImportOutcome> {
+/** iPhone photos; browsers often leave `type` empty for them. */
+function isHeic(file: File): boolean {
+  return /^image\/hei[cf]/.test(file.type) || /\.hei[cf]$/i.test(file.name);
+}
+
+/** A photo or scanned image (not a PDF): these can go to Audiveris or to an AI. */
+export function isScoreImage(file: File): boolean {
+  return file.type.startsWith('image/') || isHeic(file);
+}
+
+/** Where an image is recognized: the Audiveris server, or the AI recognizer. */
+export type Route = 'omr' | 'ai';
+
+/** Turn Audiveris' MusicXML into a score, and remember it for this file. */
+async function fromRecognized(mxl: File, name: string, hash: string): Promise<ImportOutcome> {
+  const text = musicXmlToLegato(await readMusicXml(mxl), name.replace(/\.[^.]+$/, ''));
+  const issues = checkScore(text);
+  cacheSet(`omr:${hash}`, { text, issues });
+  return {
+    text: withIssueNotes(text, issues, '自動辨識：下列地方需要對照原譜確認'),
+    message: issues.length
+      ? `辨識完成，有 ${issues.length} 個地方需要對照原譜確認`
+      : '辨識完成。建議播放聽一次，再對照原譜檢查',
+  };
+}
+
+/** A recognition still running on the server from before a reload, if any. */
+export function pendingRecognition(): PendingJob | null {
+  return OMR_URL ? pendingJob() : null;
+}
+
+/** Keep waiting for that recognition. */
+export async function resumeRecognition(
+  job: PendingJob,
+  onProgress: (text: string) => void,
+  signal?: AbortSignal,
+): Promise<ImportOutcome> {
+  return fromRecognized(await waitForJob(job, onProgress, signal), job.name, job.hash);
+}
+
+export async function importFile(
+  file: File,
+  onProgress: (text: string) => void = () => {},
+  route: Route = 'ai',
+  signal?: AbortSignal,
+): Promise<ImportOutcome> {
   if (isText(file)) {
     const raw = await file.text();
     // Standard ABC (.abc files, or ABC saved as .txt) is converted to Legato.
@@ -84,12 +130,27 @@ export async function importFile(file: File): Promise<ImportOutcome> {
     };
   }
 
-  if (!RECOGNIZABLE.includes(file.type)) {
-    throw new Error('只能匯入文字檔（.txt）、MusicXML（.musicxml、.mxl、.xml）、PDF 或圖片（JPG、PNG、WebP）');
+  if (!RECOGNIZABLE.includes(file.type) && !isHeic(file)) {
+    throw new Error('只能匯入文字檔（.txt）、MusicXML（.musicxml、.mxl、.xml）、PDF 或圖片（JPG、PNG、HEIC、WebP）');
   }
 
   // The same file is never sent for recognition twice.
   const hash = await fileHash(file);
+
+  if (OMR_URL && (file.type === 'application/pdf' || route === 'omr')) {
+    const key = `omr:${hash}`;
+    const done = cacheGet(key);
+    if (done) {
+      return {
+        text: withIssueNotes(done.text, done.issues, '自動辨識：下列地方需要對照原譜確認'),
+        message: '這個檔案辨識過了，直接使用上次的結果',
+      };
+    }
+    return fromRecognized(await recognizeScore(file, hash, onProgress, signal), file.name, hash);
+  }
+
+  if (isHeic(file)) throw new Error('AI 辨識讀不了 HEIC 照片，請先轉成 JPG，或改用 Audiveris 辨識');
+
   const cached = cacheGet(hash);
   if (cached) {
     return {
@@ -102,7 +163,9 @@ export async function importFile(file: File): Promise<ImportOutcome> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: file.name, mediaType: file.type, data: await toBase64(file) }),
-  }).catch(() => {
+    signal,
+  }).catch((e) => {
+    if (signal?.aborted) throw e;
     throw new Error('連不到辨識服務。請確認是用 npm run dev 啟動的。');
   });
 
