@@ -218,6 +218,7 @@ export function toAbc(
   const out: string[] = ['X:1'];
   if (score.title) out.push(`T:${score.title}`);
   if (score.meta.composer) out.push(`C:${score.meta.composer}`);
+  if (score.meta.arranger) out.push(`C:編曲 ${score.meta.arranger}`);
   if (score.meta.lyricist) out.push(`A:${score.meta.lyricist}`);
   out.push(`M:${score.meter}`, `L:${score.unit}`, `Q:1/4=${score.tempo}`);
   // Composer / lyricist line: smaller than abcjs's default 14pt so it doesn't compete with the title.
@@ -336,6 +337,34 @@ export function removeVoice(src: string, index: number): string {
   // Keep the comment/blank lines that belong to the next voice; drop trailing blanks of this one.
   const kept = [...lines.slice(0, from), ...lines.slice(to)];
   return kept.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s*$/, '\n');
+}
+
+/**
+ * Return the source with one header field set: `title` is the `# ` line, any
+ * other name is a `name: value` line. An empty value removes the line.
+ */
+export function setHeaderField(src: string, field: string, value: string): string {
+  const clean = value.replace(/\n/g, ' ').trim();
+  const lines = src.split('\n');
+  let end = lines.findIndex((l) => l.trim().startsWith('## '));
+  if (end < 0) end = lines.length;
+  const isTitle = field === 'title';
+  const matches = (l: string) =>
+    isTitle ? /^\s*#\s/.test(l) : new RegExp(`^\\s*${field}\\s*:`, 'i').test(l);
+  const at = lines.slice(0, end).findIndex(matches);
+  const line = isTitle ? `# ${clean}` : `${field}: ${clean}`;
+  if (at >= 0) {
+    if (clean) lines[at] = line;
+    else lines.splice(at, 1);
+    return lines.join('\n');
+  }
+  if (!clean) return src;
+  // New lines go below the import notes (`//`) at the top; fields below the title.
+  const title = lines.slice(0, end).findIndex((l) => /^\s*#\s/.test(l));
+  let insert = title >= 0 && !isTitle ? title + 1 : 0;
+  if (insert === 0) while (insert < end && /^\s*(\/\/.*)?$/.test(lines[insert])) insert++;
+  lines.splice(insert, 0, line);
+  return lines.join('\n');
 }
 
 /** Return the source with voice #`index` renamed (its `{...}` settings kept). */

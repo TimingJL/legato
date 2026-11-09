@@ -39,6 +39,7 @@ import { applyTheme, effectiveTheme, loadTheme, systemPrefersDark, type ThemeCho
 import { LibraryDrawer } from './components/LibraryDrawer';
 import { EditToolbar, DURATIONS } from './components/EditToolbar';
 import { PianoKeys } from './components/PianoKeys';
+import { ScoreInfoDialog } from './components/ScoreInfoDialog';
 import { fixWrappedFields } from './legato/abcFix';
 import * as E from './legato/edit';
 import './App.css';
@@ -190,6 +191,8 @@ export default function App() {
   // A button on the toast; shown only with the message it was set for.
   const [toastAction, setToastAction] = useState<{ for: string; label: string; run: () => void } | null>(null);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const closeInfo = useCallback(() => setInfoOpen(false), []);
   // While playing: keep scrolling the score to the notes being played.
   const [follow, setFollow] = useState(false);
   const followRef = useRef(false);
@@ -1186,7 +1189,7 @@ export default function App() {
   keysRef.current = (e) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.closest('input, textarea, select, [contenteditable]') || t.closest('[role="dialog"]'))) return;
-    if (settingsOpen || libraryOpen || exportOpen || notesOpen) return;
+    if (settingsOpen || libraryOpen || exportOpen || notesOpen || infoOpen) return;
     // Undo / redo work in every mode (voice changes from the score menu are undoable too).
     const mod = e.metaKey || e.ctrlKey;
     if (mod && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
@@ -1551,6 +1554,7 @@ export default function App() {
                 }
                 voiceName={curSel && score.voices.length > 1 ? score.voices[curSel.voice]?.name : undefined}
                 keyHere={selDrums ? undefined : keyHere}
+                onInfo={() => setInfoOpen(true)}
                 onDone={() => setEditing(false)}
               />
             )}
@@ -1577,7 +1581,13 @@ export default function App() {
             className="score"
             style={{ width: `${(layout === 'auto' ? 1 : zoom) * (narrow ? 1 : PANE_FRACTION_AT_100) * 100}%` }}
           >
-            <div ref={scoreRef} />
+            <div
+              ref={scoreRef}
+              className={editing ? 'editing-meta' : undefined}
+              onClick={(e) => {
+                if (editing && (e.target as Element).closest('.abcjs-meta-top')) setInfoOpen(true);
+              }}
+            />
           </div>
         </section>
         {editing && !selDrums && (
@@ -1937,6 +1947,18 @@ export default function App() {
         tempo={exportOther ? undefined : bpm}
         onCopyLink={(s) => void copyShare(s)}
         onMessage={setToast}
+      />
+
+      <ScoreInfoDialog
+        open={infoOpen}
+        src={src}
+        onClose={closeInfo}
+        onSave={(next) => {
+          if (next === src) return;
+          // Header lines sit above every note, so the selection moves by the change in length.
+          const shift = next.length - src.length;
+          apply({ src: next, sel: sel && { ...sel, at: sel.at + shift } });
+        }}
       />
 
       <div className={`modal-root ${notesOpen ? 'open' : ''}`} inert={!notesOpen}>

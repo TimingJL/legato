@@ -292,6 +292,7 @@ export function EditToolbar(props: {
   voiceName?: string;
   /** The selected measure's key: for changing the key from there. */
   keyHere?: { measure: number; key: string; changesHere: boolean };
+  onInfo: () => void;
   onDone: () => void;
 }) {
   const { edit, inputDur, decorations } = props;
@@ -528,6 +529,9 @@ export function EditToolbar(props: {
         )}
       </Menu>
 
+      <Btn title="曲目資訊：曲名、作曲、作詞、檔名" onClick={props.onInfo}>
+        <span className="tb-label">曲目資訊</span>
+      </Btn>
       <span className="tb-spacer" />
       <span className="tb-status">{props.status}</span>
       <Menu title="鍵盤快捷鍵" label={<span className="tb-small">⌨</span>}>

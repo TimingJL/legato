@@ -1,0 +1,101 @@
+import { useEffect, useState } from 'react';
+import { headerFileName } from '../legato/download';
+import { setHeaderField } from '../legato/format';
+import { scoreTitle } from '../legato/library';
+
+const FIELDS = [
+  { key: 'title', label: '曲名', placeholder: '未命名的譜' },
+  { key: 'composer', label: '作曲', placeholder: '例如：L. v. Beethoven' },
+  { key: 'lyricist', label: '作詞', placeholder: '' },
+  { key: 'arranger', label: '編曲', placeholder: '' },
+  { key: 'filename', label: '檔名', placeholder: '' },
+] as const;
+
+type Key = (typeof FIELDS)[number]['key'];
+
+function headerValue(src: string, key: Key): string {
+  if (key === 'title') return src.match(/^#\s+(.+)$/m)?.[1].trim() ?? '';
+  if (key === 'filename') return headerFileName(src);
+  const head = src.split(/^\s*## /m)[0];
+  return head.match(new RegExp(`^\\s*${key}\\s*:(.*)$`, 'im'))?.[1].trim() ?? '';
+}
+
+interface Props {
+  open: boolean;
+  src: string;
+  onClose: () => void;
+  onSave: (src: string) => void;
+}
+
+/** Edit the title, credits and file name, all kept in the score's header lines. */
+export function ScoreInfoDialog({ open, src, onClose, onSave }: Props) {
+  const [values, setValues] = useState<Record<Key, string>>(() => read(src));
+
+  useEffect(() => {
+    if (open) setValues(read(src));
+    // Only when it opens: typing must not be reset by the score re-rendering.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  const save = () => {
+    let next = src;
+    for (const f of FIELDS) {
+      if (values[f.key].trim() !== headerValue(src, f.key)) next = setHeaderField(next, f.key, values[f.key]);
+    }
+    onSave(next);
+    onClose();
+  };
+
+  return (
+    <div className={`modal-root ${open ? 'open' : ''}`} inert={!open}>
+      <div className="modal-backdrop" onClick={onClose} />
+      <div className="modal info-dialog" role="dialog" aria-modal="true" aria-label="曲目資訊">
+        <header className="modal-head">
+          <div className="modal-title">
+            <h2>曲目資訊</h2>
+          </div>
+          <button className="icon" onClick={onClose} aria-label="關閉">
+            ✕
+          </button>
+        </header>
+        <form
+          className="modal-body info-fields"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          {FIELDS.map((f) => (
+            <label key={f.key}>
+              <span>{f.label}</span>
+              <input
+                value={values[f.key]}
+                placeholder={f.key === 'filename' ? values.title.trim() || scoreTitle(src) : f.placeholder}
+                onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
+              />
+            </label>
+          ))}
+          <p className="setting-note">檔名是下載、分享時用的名字，空白就用曲名。</p>
+          <button type="submit" hidden />
+        </form>
+        <footer className="modal-foot">
+          <button className="ghost" onClick={onClose}>
+            取消
+          </button>
+          <button onClick={save}>儲存</button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+function read(src: string): Record<Key, string> {
+  return Object.fromEntries(FIELDS.map((f) => [f.key, headerValue(src, f.key)])) as Record<Key, string>;
+}

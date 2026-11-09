@@ -10,9 +10,15 @@ function asFile(src: string): File {
   return new File([src], fileName(src), { type: 'text/plain' });
 }
 
-/** The score's title, cleaned up for use as a file name (without extension). */
+/** The score's file name (`filename:` header, else the title), without extension. */
 export function fileTitle(src: string): string {
-  return safeName(scoreTitle(src)).slice(0, 80) || 'legato';
+  return safeName(headerFileName(src) || scoreTitle(src)).slice(0, 80) || 'legato';
+}
+
+/** The `filename:` header line, if the score has one. */
+export function headerFileName(src: string): string {
+  const head = src.split(/^\s*## /m)[0];
+  return head.match(/^\s*filename\s*:(.*)$/im)?.[1].trim() ?? '';
 }
 
 export function safeName(name: string): string {

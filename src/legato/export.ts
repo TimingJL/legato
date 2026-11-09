@@ -406,6 +406,7 @@ export function toMusicXml(src: string, opts: { voices?: number[] } = {}): strin
   const creators = [
     score.meta.composer ? `<creator type="composer">${esc(score.meta.composer)}</creator>` : '',
     score.meta.lyricist ? `<creator type="lyricist">${esc(score.meta.lyricist)}</creator>` : '',
+    score.meta.arranger ? `<creator type="arranger">${esc(score.meta.arranger)}</creator>` : '',
   ].join('');
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="no"?>

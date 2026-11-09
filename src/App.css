@@ -937,6 +937,38 @@ button.icon.follow.on {
 .notes-dialog {
   width: min(520px, calc(100vw - 32px));
 }
+.info-dialog {
+  width: min(440px, calc(100vw - 32px));
+}
+.info-fields {
+  display: grid;
+  gap: 10px;
+}
+.info-fields label {
+  display: grid;
+  grid-template-columns: 3.5em 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.info-fields input {
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: inherit;
+}
+.info-fields .setting-note {
+  margin: 2px 0 0;
+}
+/* While editing, the title and credits open 曲目資訊 when clicked. */
+.editing-meta .abcjs-meta-top {
+  cursor: pointer;
+}
+.editing-meta .abcjs-meta-top:hover {
+  opacity: 0.7;
+}
 .notes-list {
   margin: 0 0 12px;
   padding-left: 20px;
