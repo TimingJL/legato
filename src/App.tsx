@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import abcjs, { type ClickListener, type TuneObject } from 'abcjs';
-import { duplicateVoice, moveVoice, parseLegato, removeVoice, renameVoice, setTranspose, setVoiceAttr, type BarNumbers } from './legato/format';
+import { duplicateVoice, moveVoice, parseLegato, removeVoice, renameVoice, setTranspose, setVoiceAttr, toAbc, type BarNumbers } from './legato/format';
 import { VoiceMenu } from './components/VoiceMenu';
 import { ExternalAi } from './components/ExternalAi';
 import { ExportDialog } from './components/ExportDialog';
@@ -44,6 +44,17 @@ import { OMR_URL } from './legato/omr';
 import { measureCount, measureStarts } from './legato/measures';
 import { Metronome, beatsInScore, beatsPerBar, placeAt } from './legato/metronome';
 import { MetronomeDialog } from './components/MetronomeDialog';
+import { PartMenu } from './components/PartMenu';
+import {
+  loadPartStore,
+  loadPartView,
+  newPartId,
+  sameVoiceSet,
+  savePartStore,
+  savePartView,
+  voiceIndexes,
+  type PartScore,
+} from './legato/parts';
 import { drawOverlay } from './legato/overlay';
 import { applyTheme, effectiveTheme, loadTheme, systemPrefersDark, type ThemeChoice } from './legato/theme';
 import { LibraryDrawer } from './components/LibraryDrawer';
@@ -68,6 +79,7 @@ interface Practice {
   solo: boolean;
 }
 const DEFAULT_PRACTICE: Practice = { volume: 0.8, muted: false, solo: false };
+const EMPTY_PARTS: PartScore[] = [];
 
 function initialLibrary(): Library {
   return loadLibrary();
@@ -195,6 +207,16 @@ export default function App() {
   const [metroBpm, setMetroBpm] = useState(() => storedNum('legato:metroBpm', 100, 30, 300));
   const [metroBeats, setMetroBeats] = useState(() => storedNum('legato:metroBeats', 4, 1, 12));
   const [place, setPlace] = useState<{ measure: number; beat: number } | null>(null);
+  const [partStore, setPartStore] = useState(loadPartStore);
+  const [partId, setPartId] = useState<string | null>(() => {
+    const view = loadPartView(lib.current.scoreId);
+    if (!view || !('id' in view)) return null;
+    return (partStore[lib.current.scoreId] ?? []).some((p) => p.id === view.id) ? view.id : null;
+  });
+  const [customVoices, setCustomVoices] = useState<string[] | null>(() => {
+    const view = loadPartView(lib.current.scoreId);
+    return view && 'voices' in view ? view.voices : null;
+  });
   // Position (whole notes) where playback was paused, or null when stopped.
   const [pausedAt, setPausedAt] = useState<number | null>(null);
   // Practice range in measure numbers (inclusive), and whether to loop it.
@@ -258,6 +280,9 @@ export default function App() {
   const metroRef = useRef<Metronome | null>(null);
   const clickOnRef = useRef(clickOn);
   clickOnRef.current = clickOn;
+  const partVoicesRef = useRef<number[] | null>(null);
+  const partStoreRef = useRef(partStore);
+  partStoreRef.current = partStore;
   const metro = () => (metroRef.current ??= new Metronome());
   // Notes lit up during playback, per voice: a held note stays lit until that
   // voice moves on, however much the other voices move meanwhile.
@@ -373,10 +398,51 @@ export default function App() {
     [score.voices, practice],
   );
 
+  const scoreParts = partStore[lib.current.scoreId] ?? EMPTY_PARTS;
+  const partCleared = !partId && customVoices !== null && customVoices.length === 0;
+  const wantedKey = partId
+    ? (scoreParts.find((p) => p.id === partId)?.voices.join('\0') ?? '')
+    : customVoices && customVoices.length
+      ? customVoices.join('\0')
+      : '';
+  const partVoices = useMemo(() => {
+    if (partCleared) return [];
+    if (!wantedKey) return null;
+    const idx = voiceIndexes(wantedKey.split('\0'), score.voices);
+    if (!idx.length) return [];
+    if (idx.length === score.voices.length) return null;
+    return idx;
+  }, [partCleared, wantedKey, score.voices]);
+  partVoicesRef.current = partVoices;
+  const sheet = useMemo(() => {
+    if (partVoices && partVoices.length === 0) return { abc: '', lineMap: parsed.lineMap, offsets: [] as number[], empty: true };
+    if (partVoices == null) return { abc: parsed.abc, lineMap: parsed.lineMap, offsets: parsed.writtenOffsets, empty: false };
+    const view = toAbc(score, { concert, barNumbers, voices: partVoices });
+    return {
+      abc: view.abc,
+      lineMap: view.lineMap,
+      offsets: partVoices.map((i) => view.writtenOffsets[i] ?? 0),
+      empty: false,
+    };
+  }, [partVoices, parsed.abc, parsed.lineMap, parsed.writtenOffsets, score, concert, barNumbers]);
+  const heardMix = useMemo(
+    () =>
+      partVoices
+        ? partVoices.map((i) => mix[i] ?? { instrument: score.voices[i]?.instrument ?? 'piano', ...DEFAULT_PRACTICE })
+        : mix,
+    [partVoices, mix, score.voices],
+  );
+
   // Render the score.
   useEffect(() => {
     const root = scoreRef.current;
     if (!root) return;
+    if (sheet.empty) {
+      root.replaceChildren();
+      tuneRef.current = null;
+      setTune(null);
+      return;
+    }
     // "Fit the screen": abcjs picks the line breaks for a line as wide as the pane
     // (zoom changes that width). Otherwise the layout is fixed and zoom just scales
     // the whole picture (see the .score width below).
@@ -390,11 +456,11 @@ export default function App() {
     const reflowed =
       layout === 'source' ? {} : {
             afterParsing: (tune: TuneObject) => {
-              fixWrappedFields(tune, parsed.abc);
+              fixWrappedFields(tune, sheet.abc);
               return tune;
             },
           };
-    const render = (staffwidth: number) => abcjs.renderAbc(root, parsed.abc, {
+    const render = (staffwidth: number) => abcjs.renderAbc(root, sheet.abc, {
       ...lines,
       ...reflowed,
       staffwidth,
@@ -466,7 +532,7 @@ export default function App() {
     t.setUpAudio({});
     tuneRef.current = t;
     setTune(t);
-  }, [parsed.abc, score.transpose, editing, layout, fitWidth]);
+  }, [sheet.abc, sheet.empty, score.transpose, editing, layout, fitWidth]);
 
   // "Fit the screen": follow the pane's width (and the zoom) to know how wide a line is.
   useEffect(() => {
@@ -571,9 +637,12 @@ export default function App() {
       const el = (e.target as Element | null)?.closest('.abcjs-voice-name');
       const v = el?.getAttribute('class')?.match(/(?:^|\s)abcjs-v(\d+)/);
       if (!el || !v) return;
+      const listed = partVoicesRef.current;
+      const voice = listed ? listed[Number(v[1])] : Number(v[1]);
+      if (voice === undefined) return;
       e.stopPropagation();
       const r = el.getBoundingClientRect();
-      setVoiceMenu({ voice: Number(v[1]), left: r.left, top: r.bottom + 6 });
+      setVoiceMenu({ voice, left: r.left, top: r.bottom + 6 });
     };
     root.addEventListener('click', onClick, true);
     return () => root.removeEventListener('click', onClick, true);
@@ -589,11 +658,14 @@ export default function App() {
     const svg = scoreRef.current?.querySelector('svg');
     if (!svg) return;
     const silent = new Set(silentKey ? silentKey.split(',').map(Number) : []);
+    const listed = partVoicesRef.current;
     for (const el of svg.querySelectorAll('[class*="abcjs-v"]')) {
       const v = el.getAttribute('class')?.match(/(?:^|\s)abcjs-v(\d+)/);
-      if (v) el.classList.toggle('legato-dim', silent.has(Number(v[1])));
+      if (!v) continue;
+      const voice = listed ? listed[Number(v[1])] : Number(v[1]);
+      el.classList.toggle('legato-dim', voice !== undefined && silent.has(voice));
     }
-  }, [tune, silentKey]);
+  }, [tune, silentKey, partVoices]);
 
   // onEnd runs later; read the latest range and loop setting through a ref.
   const loopRef = useRef({ rangeWhole, loop: loopRange });
@@ -613,7 +685,66 @@ export default function App() {
     setVoiceMenu(null);
     undoRef.current = [];
     redoRef.current = [];
+    const view = loadPartView(scoreId);
+    const known = view && 'id' in view && (partStoreRef.current[scoreId] ?? []).some((p) => p.id === view.id);
+    if (known && view && 'id' in view) {
+      setPartId(view.id);
+      setCustomVoices(null);
+    } else if (view && 'voices' in view) {
+      setPartId(null);
+      setCustomVoices(view.voices);
+    } else {
+      setPartId(null);
+      setCustomVoices(null);
+    }
   }, [scoreId, stop]);
+
+  // A different part is a different page: stop, and drop a caret that pointed into the old drawing.
+  const partSig = partVoices == null ? '*' : partVoices.join(',');
+  const partSeen = useRef(false);
+  useEffect(() => {
+    if (!partSeen.current) {
+      partSeen.current = true;
+      return;
+    }
+    halt();
+    setPausedAt(null);
+    setCaret(null);
+    setSel(null);
+  }, [partSig, halt]);
+
+  const choosePart = (id: string | null) => {
+    setPartId(id);
+    setCustomVoices(null);
+    savePartView(scoreId, id ? { id } : null);
+  };
+
+  const chooseVoices = (names: string[]) => {
+    if (names.length === score.voices.length) {
+      choosePart(null);
+      return;
+    }
+    if (names.length === 0) {
+      setPartId(null);
+      setCustomVoices([]);
+      savePartView(scoreId, { voices: [] });
+      return;
+    }
+    const match = scoreParts.find((p) => sameVoiceSet(p.voices, names));
+    if (match) {
+      choosePart(match.id);
+      return;
+    }
+    setPartId(null);
+    setCustomVoices(names);
+    savePartView(scoreId, { voices: names });
+  };
+
+  const togglePartVoice = (index: number) => {
+    const current = partVoices ?? score.voices.map((_, i) => i);
+    const next = current.includes(index) ? current.filter((i) => i !== index) : [...current, index].sort((a, b) => a - b);
+    chooseVoices(next.map((i) => score.voices[i].name));
+  };
 
   const play = useCallback(
     async (fromWhole?: number) => {
@@ -630,10 +761,10 @@ export default function App() {
       try {
         started = await player().play({
           tune,
-          mix,
+          mix: heardMix,
           tempo: qpm,
           transpose: score.transpose,
-          writtenOffsets: parsed.writtenOffsets,
+          writtenOffsets: sheet.offsets,
           fromWhole: from,
           toWhole: to,
           onEnd: () => {
@@ -708,7 +839,7 @@ export default function App() {
       const fromSeconds = (from * 240) / qpm;
       window.setTimeout(() => timing.start(fromSeconds, 'seconds'), player().leadIn() * 1000);
     },
-    [tune, mix, bpm, score.meter, score.transpose, parsed.writtenOffsets, starts, halt, scrollToPlaying],
+    [tune, heardMix, bpm, score.meter, score.transpose, sheet.offsets, starts, halt, scrollToPlaying],
   );
 
   // Scrolling the score by hand stops following the playback.
@@ -735,7 +866,7 @@ export default function App() {
   // select whole measures from the caret's measure to the clicked one.
   clickRef.current = ({ whole, measure, startChar, shift, dragStep }) => {
     if (editing && !shift && !extendNext) {
-      const hit = E.abcToSrc(parsed.lineMap, startChar);
+      const hit = E.abcToSrc(sheet.lineMap, startChar);
       if (hit) {
         // Dragged down by `dragStep` lines and spaces (drum parts don't move this way).
         if (dragStep && !isDrums(score.voices[hit.voice]?.instrument)) {
@@ -1100,7 +1231,7 @@ export default function App() {
       .forEach((el) => el.classList.remove('legato-editsel', 'legato-pending', 'legato-editafter'));
     const shown = tuneRef.current;
     if (!editing || !curSel || !shown) return;
-    const c = E.srcToAbc(parsed.lineMap, curSel.at);
+    const c = E.srcToAbc(sheet.lineMap, curSel.at);
     if (c === null) return;
     const el = shown.getElementFromChar(c) as unknown as { abselem?: { elemset?: SVGElement[] } } | null;
     const set = el?.abselem?.elemset ?? [];
@@ -1122,7 +1253,7 @@ export default function App() {
       if (r.top < top) pane.scrollBy({ top: r.top - top, behavior: 'smooth' });
       else if (r.bottom > bottom) pane.scrollBy({ top: r.bottom - bottom, behavior: 'smooth' });
     }
-  }, [tune, editing, curSel?.at, curSel?.voice, curSel?.after, pending, parsed.lineMap]);
+  }, [tune, editing, curSel?.at, curSel?.voice, curSel?.after, pending, sheet.lineMap]);
 
   // Hovering above or below the selected note shows a faint note there, drawn on
   // the staff with ledger lines; clicking it adds that note to the chord (mouse
@@ -1780,6 +1911,7 @@ export default function App() {
               }}
             />
           </div>
+          {partVoices != null && partVoices.length === 0 && <p className="part-empty">沒有選擇聲部。</p>}
         </section>
         {editing && !selDrums && (
           <PianoKeys
@@ -1831,7 +1963,9 @@ export default function App() {
             });
             // Follow the voice to its new place on the score.
             requestAnimationFrame(() => {
-              const el = scoreRef.current?.querySelector(`.abcjs-voice-name.abcjs-v${j}`);
+              const listed = partVoicesRef.current;
+              const svgAt = listed ? listed.indexOf(j) : j;
+              const el = svgAt < 0 ? null : scoreRef.current?.querySelector(`.abcjs-voice-name.abcjs-v${svgAt}`);
               const r = el?.getBoundingClientRect();
               setVoiceMenu(r ? { voice: j, left: r.left, top: r.bottom + 6 } : { ...voiceMenu, voice: j });
             });
@@ -2043,6 +2177,45 @@ export default function App() {
                 : `每行固定 ${layout} 小節；太擠時可以縮小或改用「自動」。`}
           </p>
         </section>
+
+        {score.voices.length > 1 && (
+          <section className="setting-group">
+            <h3>分部譜</h3>
+            <p className="setting-note">點開勾選。勾到的聲部會變成上面的標籤，譜和播放都只留這些。</p>
+            <PartMenu
+              voices={score.voices.map((v) => v.name)}
+              parts={scoreParts}
+              activeId={partVoices ? partId : null}
+              picked={partVoices}
+              onAll={() => choosePart(null)}
+              onNone={() => chooseVoices([])}
+              onSaved={choosePart}
+              onToggle={togglePartVoice}
+              onSave={(label) => {
+                if (!partVoices) return;
+                const part: PartScore = {
+                  id: newPartId(),
+                  name: label,
+                  voices: partVoices.map((i) => score.voices[i].name),
+                };
+                setPartStore((prev) => {
+                  const next = { ...prev, [scoreId]: [...(prev[scoreId] ?? []), part] };
+                  savePartStore(next);
+                  return next;
+                });
+                choosePart(part.id);
+              }}
+              onDelete={(id) => {
+                setPartStore((prev) => {
+                  const next = { ...prev, [scoreId]: (prev[scoreId] ?? []).filter((p) => p.id !== id) };
+                  savePartStore(next);
+                  return next;
+                });
+                if (partId === id) choosePart(null);
+              }}
+            />
+          </section>
+        )}
 
         <section className="setting-group">
           <div className="group-head">

@@ -954,6 +954,153 @@ button.import {
 .score-bar .hint {
   margin: 0 0 0 16px;
 }
+.part-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  margin-top: 8px;
+  padding: 4px 28px 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  cursor: pointer;
+  position: relative;
+}
+.part-field.open,
+.part-field:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.part-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 2px 4px 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 13px;
+}
+.part-tag button {
+  border: none;
+  background: none;
+  color: inherit;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1;
+}
+.part-placeholder {
+  color: var(--muted);
+  font-size: 13px;
+  padding-left: 4px;
+}
+.part-caret {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  font-size: 12px;
+}
+.part-drop {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.18);
+}
+.part-drop-label {
+  margin: 6px 4px 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.part-drop .part-jump {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+.part-drop button.part-jump,
+.part-drop .part-jump > button:first-child {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.part-drop .part-jump.on > button:first-child,
+.part-drop button.part-jump.on {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.part-drop .part-x {
+  flex-shrink: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  padding: 4px 8px;
+}
+.part-bulk {
+  display: flex;
+  gap: 12px;
+  margin: 2px 8px 6px;
+}
+.part-bulk button {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent-ink);
+  font-size: 13px;
+}
+.part-empty {
+  margin: 48px 16px;
+  text-align: center;
+  color: var(--muted);
+}
+.part-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.part-checks label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.part-save {
+  display: flex;
+  gap: 6px;
+}
+.part-save input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+.part-save button {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  font-size: 13px;
+}
 .zoom {
   display: flex;
   border: 1px solid var(--line);

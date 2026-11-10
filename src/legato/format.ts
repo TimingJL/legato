@@ -69,6 +69,8 @@ export interface RenderOptions {
   barNumbers?: BarNumbers;
   /** Semitones to move every pitched part by in the ABC itself (for export). */
   shift?: number;
+  /** Voice indexes to draw, in this order. Omit to draw the whole score. */
+  voices?: number[];
 }
 
 const CLEFS = new Set(['treble', 'bass', 'alto', 'tenor', 'treble-8', 'bass-8', 'perc']);
@@ -215,6 +217,11 @@ export function toAbc(
   const writtenOffsets = score.voices.map((v) =>
     opts.concert ? 0 : (findTransposition(v.transposition)?.semitones ?? 0),
   );
+  const picked = (opts.voices ?? score.voices.map((_, i) => i)).filter(
+    (i, n, all) => Number.isInteger(i) && i >= 0 && i < score.voices.length && all.indexOf(i) === n,
+  );
+  // An empty pick still draws everything, so a stale part never produces a blank page.
+  const draw = picked.length > 0 ? picked : score.voices.map((_, i) => i);
   const out: string[] = ['X:1'];
   if (score.title) out.push(`T:${score.title}`);
   if (score.meta.composer) out.push(`C:${score.meta.composer}`);
@@ -226,12 +233,13 @@ export function toAbc(
   const bars = opts.barNumbers ?? 'every';
   if (bars !== 'none') out.push(`%%barnumbers ${bars === 'every' ? 1 : 0}`);
   // Drum parts: where each drum sits on the staff, its notehead and its MIDI sound.
-  if (score.voices.some((v) => isDrums(v.instrument))) out.push(...percmapDirectives());
-  if (score.voices.length > 1) {
-    out.push(`%%score [${score.voices.map((_, i) => `v${i + 1}`).join(' ')}]`);
+  if (draw.some((i) => isDrums(score.voices[i].instrument))) out.push(...percmapDirectives());
+  if (draw.length > 1) {
+    out.push(`%%score [${draw.map((i) => `v${i + 1}`).join(' ')}]`);
   }
   out.push(`K:${score.key}`);
-  score.voices.forEach((v, i) => {
+  draw.forEach((i) => {
+    const v = score.voices[i];
     const t = findTransposition(v.transposition);
     const name = writtenOffsets[i] && t ? `${v.name} (${t.short})` : v.name;
     out.push(`V:v${i + 1} clef=${v.clef} name="${q(name)}" snm="${q(v.name.slice(0, 2))}"`);
@@ -248,7 +256,8 @@ export function toAbc(
       out.push(l);
     });
   };
-  score.voices.forEach((v, i) => {
+  draw.forEach((i) => {
+    const v = score.voices[i];
     out.push(`[V:v${i + 1}]`);
     if (isDrums(v.instrument)) {
       // No key signature on a drum staff; play on the MIDI drum channel.
