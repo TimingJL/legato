@@ -10,7 +10,8 @@ const LETTER_SEMI = [0, 2, 4, 5, 7, 9, 11];
 const SHARP_ORDER = ['F', 'C', 'G', 'D', 'A', 'E', 'B'];
 const MAJOR_KEYS = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'];
 const MINOR_KEYS = ['Abm', 'Ebm', 'Bbm', 'Fm', 'Cm', 'Gm', 'Dm', 'Am', 'Em', 'Bm', 'F#m', 'C#m', 'G#m', 'D#m', 'A#m'];
-const DYNAMICS = new Set(['pppp', 'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'ffff', 'sfz', 'fp']);
+const DYNAMICS = new Set(['pppp', 'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'ffff', 'sfz']);
+// Others (fp, sf, fz…) are left out: abcjs can't draw them.
 const MEASURES_PER_LINE = 4;
 
 interface Pitch {
@@ -210,6 +211,155 @@ function measureLengths(part: Element): number[] {
 
 // ---------- conversion ----------
 
+/**
+ * A tuplet with fewer notes than it says ("3 in the time of 2" with only two
+ * notes, as scans often leave it) can't be drawn and throws off the rest of the
+ * measure: its notes become plain notes of their written length.
+ */
+function breakIncompleteTuplets(list: Event[]) {
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i].prefix.match(/\((\d+)/);
+    if (!m) continue;
+    let n = 0;
+    while (i + n < list.length && list[i + n].written !== undefined && (n === 0 || !/\(\d/.test(list[i + n].prefix))) n++;
+    if (n >= Number(m[1])) continue;
+    list[i].prefix = list[i].prefix.replace(/\(\d+/, '');
+    for (let j = i; j < i + n; j++) {
+      list[j].dur = list[j].written!;
+      list[j].written = undefined;
+    }
+  }
+}
+
+/** Lengths one rest can show: plain, dotted and double-dotted notes (quarters). */
+const REST_SIZES = [4, 3.5, 3, 2, 1.75, 1.5, 1, 0.875, 0.75, 0.5, 0.375, 0.25, 0.125, 0.0625];
+
+/**
+ * A keyboard staff's extra voices are the other notes of its chords. Put them
+ * back on one timeline. A voice that only rests is ignored, so a single voice
+ * keeps its tuplets and ties. Sung parts are not merged: a second voice there
+ * is another singer.
+ */
+function mergeVoiceEvents(lists: Event[][]): Event[] {
+  const pitched = lists.filter((l) => l.some((e) => e.pitches.length > 0));
+  if (pitched.length <= 1) return pitched[0] ?? lists.find((l) => l.length) ?? [];
+
+  const timelines = pitched.map((events) => {
+    let t = 0;
+    return events.map((e) => {
+      const start = t;
+      t += e.dur;
+      return { start, end: t, e };
+    });
+  });
+  const cuts = [
+    ...new Set(timelines.flatMap((tl) => tl.flatMap((s) => [s.start, s.end])).map((t) => Math.round(t * 1e6) / 1e6)),
+  ].sort((a, b) => a - b);
+
+  const out: Event[] = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const a = cuts[i];
+    const b = cuts[i + 1];
+    if (b - a < 1e-6) continue;
+    const pitches: Pitch[] = [];
+    const seen = new Set<number>();
+    let prefix = '';
+    let lyric: Event['lyric'];
+    let tieStart = false;
+    let tieStop = false;
+    let written: number | undefined;
+    let writers = 0;
+    let sounding = false;
+    for (const tl of timelines) {
+      const seg = tl.find((s) => s.start < b - 1e-6 && s.end > a + 1e-6);
+      if (!seg?.e.pitches.length) continue;
+      sounding = true;
+      for (const p of seg.e.pitches) {
+        const m = midi(p);
+        if (seen.has(m)) continue;
+        seen.add(m);
+        pitches.push(p);
+      }
+      const startsHere = seg.start >= a - 1e-6;
+      const endsHere = seg.end <= b + 1e-6;
+      if (!startsHere) tieStop = true;
+      else {
+        if (seg.e.prefix && !prefix) prefix = seg.e.prefix;
+        if (seg.e.lyric && !lyric) lyric = seg.e.lyric;
+        if (seg.e.tieStop) tieStop = true;
+      }
+      if (!endsHere) tieStart = true;
+      else if (seg.e.tieStart) tieStart = true;
+      if (startsHere && endsHere && seg.e.written !== undefined) {
+        written = seg.e.written;
+        writers++;
+      }
+    }
+    pitches.sort((p, q) => midi(p) - midi(q));
+    out.push({
+      pitches: sounding ? pitches : [],
+      dur: b - a,
+      written: writers === 1 ? written : undefined,
+      tieStart: sounding && tieStart,
+      tieStop: sounding && tieStop,
+      prefix: sounding ? prefix : '',
+      lyric: sounding ? lyric : undefined,
+    });
+  }
+  const merged: Event[] = [];
+  for (const e of out) {
+    const prev = merged[merged.length - 1];
+    const bothRests = prev && !prev.pitches.length && !e.pitches.length && !e.prefix && !e.lyric;
+    const same =
+      prev &&
+      prev.pitches.length === e.pitches.length &&
+      prev.pitches.every((p, n) => p.letter === e.pitches[n].letter && midi(p) === midi(e.pitches[n]));
+    if (prev && (bothRests || (prev.tieStart && e.tieStop && same && !e.prefix && !e.lyric))) {
+      prev.dur += e.dur;
+      prev.tieStart = e.tieStart;
+      prev.written = undefined;
+    } else merged.push({ ...e, pitches: [...e.pitches] });
+  }
+  return merged;
+}
+
+/** Split rests no single rest symbol can show (two and a half beats, say) into ones that can. */
+function splitRests(list: Event[]) {
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (e.pitches.length || e.written !== undefined || REST_SIZES.some((x) => Math.abs(x - e.dur) < 1e-6)) continue;
+    const parts: number[] = [];
+    let left = e.dur;
+    for (const size of REST_SIZES) {
+      while (left >= size - 1e-6) {
+        parts.push(size);
+        left -= size;
+      }
+    }
+    if (left > 1e-6) continue; // not a whole number of 64ths: leave it
+    list.splice(i, 1, ...parts.map((dur, j) => ({ ...e, dur, prefix: j === 0 ? e.prefix : '' })));
+    i += parts.length - 1;
+  }
+}
+
+/**
+ * Scanned scores often call every sung part just "Voice". Four such parts are
+ * soprano, alto, tenor and bass, top to bottom; otherwise they get numbers.
+ * Any names still the same are told apart with numbers too.
+ */
+function nameVoices(voices: VoiceOut[]) {
+  const generic = (n: string) => /^(voice|vocals?|part|staff|聲部|人聲)?[\s-]*\d*$/i.test(n.trim());
+  const sung = voices.filter((v) => v.instrument === 'choir' && generic(v.name));
+  if (sung.length === 4) sung.forEach((v, i) => (v.name = ['Soprano', 'Alto', 'Tenor', 'Bass'][i]));
+  else if (sung.length > 1) sung.forEach((v, i) => (v.name = `Voice ${i + 1}`));
+  const seen = new Map<string, number>();
+  for (const v of voices) {
+    const n = (seen.get(v.name) ?? 0) + 1;
+    seen.set(v.name, n);
+    if (n > 1) v.name = `${v.name} ${n}`;
+  }
+}
+
 interface VoiceOut {
   key: VoiceKey;
   name: string;
@@ -260,34 +410,90 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
     const partName = partNames.get(part.getAttribute('id') ?? '') || `聲部 ${pi + 1}`;
     const measures = children(part, 'measure');
 
-    // Pass 1: which (staff, voice) pairs exist, and each staff's first clef.
+    // Pass 1: which (staff, voice) pairs have notes (voices of nothing but rests,
+    // common in scanned scores, are left out), how many measures each plays in,
+    // and each staff's clef where its music starts (scanned scores often open
+    // with a default clef that changes before the first note).
     const keys: string[] = [];
+    const playedIn = new Map<string, number>();
     const clefs = new Map<string, string>();
-    for (const m of measures) {
-      for (const n of children(m, 'note')) {
-        if (child(n, 'grace')) continue;
-        const k = `${text(n, 'staff') || '1'}|${text(n, 'voice') || '1'}`;
-        if (!keys.includes(k)) keys.push(k);
+    const startMeasure = new Map<string, number>(); // staff → first measure with notes
+    const nowClef = new Map<string, string>();
+    measures.forEach((m, mi) => {
+      const here = new Set<string>();
+      for (const el of Array.from(m.children)) {
+        if (el.localName === 'attributes') {
+          for (const c of children(el, 'clef')) nowClef.set(c.getAttribute('number') ?? '1', clefName(c));
+        } else if (el.localName === 'note') {
+          if (child(el, 'grace') || child(el, 'cue') || child(el, 'rest')) continue;
+          const staff = text(el, 'staff') || '1';
+          const k = `${staff}|${text(el, 'voice') || '1'}`;
+          if (!keys.includes(k)) keys.push(k);
+          here.add(k);
+          if (!clefs.has(staff)) {
+            clefs.set(staff, nowClef.get(staff) ?? 'treble');
+            startMeasure.set(staff, mi);
+          }
+        }
       }
-      for (const a of children(m, 'attributes')) {
-        for (const c of children(a, 'clef')) {
-          const s = c.getAttribute('number') ?? '1';
-          if (!clefs.has(s)) clefs.set(s, clefName(c));
+      here.forEach((k) => playedIn.set(k, (playedIn.get(k) ?? 0) + 1));
+    });
+    for (const [s, c] of nowClef) if (!clefs.has(s)) clefs.set(s, c);
+
+    // A sung part in treble clef that turns into treble-8 for good is a tenor part
+    // whose first "8" the scan missed: those first measures are an octave lower.
+    const octaveFixUntil = new Map<string, number>(); // staff → measure the treble-8 appears
+    if (guessInstrument(partNames.get(part.getAttribute('id') ?? '') ?? '') === 'choir') {
+      const changes = new Map<string, { mi: number; clef: string }[]>();
+      measures.forEach((m, mi) => {
+        for (const a of children(m, 'attributes')) {
+          for (const c of children(a, 'clef')) {
+            const st = c.getAttribute('number') ?? '1';
+            const list = changes.get(st) ?? [];
+            if (list[list.length - 1]?.clef !== clefName(c)) list.push({ mi, clef: clefName(c) });
+            changes.set(st, list);
+          }
+        }
+      });
+      for (const [st, list] of changes) {
+        if (list.length === 2 && list[0].clef === 'treble' && list[1].clef === 'treble-8') {
+          octaveFixUntil.set(st, list[1].mi);
+          clefs.set(st, 'treble-8');
         }
       }
     }
+    if (keys.length === 0) keys.push('1|1'); // an empty part still gets its measures
+
+    // Audiveris splits one staff into several voices. On a keyboard those are
+    // chord tones, so they become one hand. In a choir a second voice is another
+    // singer and stays; only a voice that barely sings is folded into the main one.
     keys.sort((a, b) => {
       const [sa, va] = a.split('|').map(Number);
       const [sb, vb] = b.split('|').map(Number);
       return sa - sb || va - vb;
     });
+    const keyboard = guessInstrument(partName) === 'piano' || guessInstrument(partName) === 'organ';
+    const fullestOn = (staff: string) =>
+      keys
+        .filter((k) => k.startsWith(`${staff}|`))
+        .reduce((a, b) => ((playedIn.get(b) ?? 0) >= (playedIn.get(a) ?? 0) ? b : a));
+    const staffIds = [...new Set(keys.map((k) => k.split('|')[0]))];
+    const mainKey = new Map(staffIds.map((s) => [s, fullestOn(s)]));
+    const foldInto = new Map<string, string>();
+    if (!keyboard) {
+      for (const k of keys) {
+        const main = fullestOn(k.split('|')[0]);
+        if (k !== main && (playedIn.get(k) ?? 0) < 0.3 * (playedIn.get(main) ?? 0)) foldInto.set(k, main);
+      }
+    }
+    const ownKeys = keyboard ? staffIds.map((s) => mainKey.get(s)!) : keys.filter((k) => !foldInto.has(k));
 
-    const staves = new Set(keys.map((k) => k.split('|')[0]));
-    const outs: VoiceOut[] = keys.map((k) => {
+    const staves = new Set(ownKeys.map((k) => k.split('|')[0]));
+    const outs: VoiceOut[] = ownKeys.map((k) => {
       const [staff, voice] = k.split('|');
-      const sameStaff = keys.filter((x) => x.startsWith(`${staff}|`));
+      const sameStaff = ownKeys.filter((x) => x.startsWith(`${staff}|`));
       let name = partName;
-      if (staves.size > 1) name += /piano|鋼琴|organ/i.test(partName) ? (staff === '1' ? ' RH' : ' LH') : ` ${staff}`;
+      if (staves.size > 1) name += keyboard ? (staff === '1' ? ' RH' : ' LH') : ` ${staff}`;
       if (sameStaff.length > 1) name += `-${sameStaff.indexOf(k) + 1}`;
       return {
         key: { part: pi, staff, voice },
@@ -325,7 +531,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
             for (const c of children(el, 'clef')) {
               const s = c.getAttribute('number') ?? '1';
               const name = clefName(c);
-              if (curClef.get(s) === name) continue;
+              if (curClef.get(s) === name || mi <= (startMeasure.get(s) ?? 0) || octaveFixUntil.has(s)) continue;
               curClef.set(s, name);
               if (mi > 0) staffInline.set(s, [...(staffInline.get(s) ?? []), `[K:clef=${name}]`]);
             }
@@ -392,6 +598,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
                 octave: num(pitchEl, 'octave', 4),
               };
               if (transpose.chromatic) pitch = transposePitch(pitch, { diatonic: transpose.diatonic, chromatic: transpose.chromatic });
+              if (mi < (octaveFixUntil.get(staff) ?? -1)) pitch.octave -= 1;
             }
             const ties = children(el, 'tie').map((t) => t.getAttribute('type'));
             const notations = child(el, 'notations');
@@ -462,19 +669,64 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
         }
       }
 
-      // Pad short voices with rests up to the longest voice of any part in this measure.
-      // (Not up to the meter: a pickup or a final measure may be short on purpose.)
-      const longest = Math.max(
-        scoreLengths[mi] ?? 0,
-        ...Array.from(events.values()).map((l) => l.reduce((s, e) => s + e.dur, 0)),
-      );
-      const target = longest > 0 ? longest : meterLen;
+      if (keyboard) {
+        for (const staff of staffIds) {
+          const main = mainKey.get(staff)!;
+          const lists = keys.filter((k) => k.startsWith(`${staff}|`)).map((k) => events.get(k)!);
+          if (lists.length > 1) events.set(main, mergeVoiceEvents(lists));
+        }
+      } else {
+        // A stray sung note joins the main voice only when it already lines up,
+        // so the melody itself is not rewritten.
+        for (const [k, main] of foldInto) {
+          const into = events.get(main)!;
+          const starts = new Map<number, Event>();
+          let t = 0;
+          for (const e of into) {
+            starts.set(Math.round(t * 960), e);
+            t += e.dur;
+          }
+          t = 0;
+          for (const e of events.get(k)!) {
+            const at = starts.get(Math.round(t * 960));
+            if (e.pitches.length && at && Math.abs(at.dur - e.dur) < 1e-6) {
+              if (!at.pitches.length) Object.assign(at, { ...e, lyric: at.lyric });
+              else at.pitches.push(...e.pitches.filter((p) => !at.pitches.some((q) => midi(q) === midi(p))));
+            }
+            t += e.dur;
+          }
+        }
+      }
+
+      // Every voice fills the meter. A measure longer than that (a scan misread
+      // a note or a dot) is cut back, so the bar lines of all parts line up; one
+      // shorter in every part (a pickup, or a short last measure) stays short.
+      const longest = scoreLengths[mi] ?? 0;
+      const target = longest > 0 && longest < meterLen - 1e-6 ? longest : meterLen;
 
       outs.forEach((out, vi) => {
-        const k = keys[vi];
+        const k = ownKeys[vi];
         const list = events.get(k)!;
-        const filled = list.reduce((s, e) => s + e.dur, 0);
+        breakIncompleteTuplets(list);
+        let filled = 0;
+        for (let i = 0; i < list.length; i++) {
+          const e = list[i];
+          if (filled + e.dur > target + 1e-6) {
+            const keep = target - filled;
+            if (keep > 1e-6) {
+              const ratio = keep / e.dur;
+              e.dur = keep;
+              if (e.written) e.written *= ratio;
+              e.tieStart = false;
+              list.length = i + 1;
+            } else list.length = i;
+            break;
+          }
+          filled += e.dur;
+        }
+        filled = list.reduce((s, e) => s + e.dur, 0);
         if (target - filled > 1e-6) list.push({ pitches: [], dur: target - filled, tieStart: false, tieStop: false, prefix: '' });
+        splitRests(list);
 
         // Accidentals: write one only when the pitch differs from what ABC would assume.
         const keyMap = keyAlters(fifths);
@@ -531,6 +783,8 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
   out.push(`tempo: ${headerTempo ?? 100}`);
   out.push('', '// 從 MusicXML 匯入');
 
+  nameVoices(voices);
+
   // A part that stops early gets rests for the measures the others still have.
   for (const v of voices) {
     for (let i = v.measures.length; i < scoreLengths.length; i++) {
@@ -547,7 +801,8 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
     const last = v.measures.length - 1;
     if (last >= 0 && /(^|[^:|\]])\|$/.test(v.measures[last])) v.measures[last] = v.measures[last].replace(/\|$/, '|]');
     for (let i = 0; i < v.measures.length; i += MEASURES_PER_LINE) {
-      out.push(v.measures.slice(i, i + MEASURES_PER_LINE).join(' ').replace(/\s+/g, ' ').trim());
+      // An ending ("[1") sits right on the bar line before it: "|[1", not "| [1".
+      out.push(v.measures.slice(i, i + MEASURES_PER_LINE).join(' ').replace(/\s+/g, ' ').replace(/([|:\]]) \[(\d)/g, '$1[$2').trim());
       if (v.hasLyrics) {
         const syl = v.lyrics.slice(i, i + MEASURES_PER_LINE).flat();
         // Drop trailing placeholders; keep the line only if it has words.

@@ -31,6 +31,8 @@ export function checkScore(src: string): ScoreIssue[] {
 
   // Sum note/rest durations between bar lines, per voice.
   const perVoice: number[][] = score.voices.map(() => [0]);
+  // The last element of each staff so far (across lines).
+  const prevOf = new Map<number, { el_type: string } | null>();
   for (const line of tune.lines ?? []) {
     (line.staff ?? []).forEach((staff, si) => {
       const bars = perVoice[si];
@@ -38,8 +40,23 @@ export function checkScore(src: string): ScoreIssue[] {
       for (const voice of staff.voices ?? []) {
         // abcjs marks a tuplet's multiplier on its first note and flags its last.
         let mult = 1;
-        type El = { el_type: string; duration?: number; startTriplet?: number; tripletMultiplier?: number; endTriplet?: boolean };
+        type El = {
+          el_type: string;
+          duration?: number;
+          startTriplet?: number;
+          tripletMultiplier?: number;
+          endTriplet?: boolean;
+          startEnding?: string;
+        };
+        let prev = (prevOf.get(si) ?? null) as El | null;
         for (const el of voice as El[]) {
+          // "| [1": the ending marker right after a bar line starts no measure of its own.
+          if (el.el_type === 'bar' && el.startEnding && prev?.el_type === 'bar') {
+            prev = el;
+            continue;
+          }
+          prev = el;
+          prevOf.set(si, el);
           if (el.el_type === 'bar') bars.push(0);
           else if (el.el_type === 'note') {
             if (el.startTriplet) mult = el.tripletMultiplier ?? 1;

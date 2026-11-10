@@ -9,8 +9,6 @@ export function LibraryDrawer(props: {
   setLib: (fn: (lib: Library) => Library) => void;
   /** Import a text score, PDF, or image into the current project. */
   onImport: (file: File) => void;
-  /** Open the "convert with your own AI chat" panel. */
-  onExternalAi: () => void;
   /** Open the download / export dialog for a score. */
   onExport: (doc: { id: string; src: string }) => void;
   importing: boolean;
@@ -19,6 +17,7 @@ export function LibraryDrawer(props: {
   const { lib, setLib } = props;
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [help, setHelp] = useState(false);
 
   const open = (projectId: string, scoreId: string) => {
     setLib((l) => actions.open(l, projectId, scoreId));
@@ -47,23 +46,25 @@ export function LibraryDrawer(props: {
 
   return (
     <Drawer side="left" open={props.open} onClose={props.onClose} title="譜庫">
-      <button
-        className="import"
-        onClick={() => fileRef.current?.click()}
-        disabled={props.importing}
-      >
-        {props.importing ? '辨識中…' : '⬆ 匯入檔案'}
-      </button>
-      <button
-        className="import secondary"
-        onClick={() => {
-          props.onClose();
-          props.onExternalAi();
-        }}
-        title="用你自己的 ChatGPT、Gemini 或 Claude 把照片／PDF 轉成譜"
-      >
-        📷 用 ChatGPT／Gemini 轉換照片
-      </button>
+      <div className="import-row">
+        <button
+          className="import"
+          onClick={() => fileRef.current?.click()}
+          disabled={props.importing}
+        >
+          <span>{props.importing ? '辨識中…' : '⬆ 匯入檔案'}</span>
+          {!props.importing && <span className="import-ext">.abc .mxl .pdf .jpg</span>}
+        </button>
+        <button
+          className={`icon${help ? ' on' : ''}`}
+          aria-expanded={help}
+          aria-label="匯入與資料說明"
+          title="匯入與資料說明"
+          onClick={() => setHelp((v) => !v)}
+        >
+          ⓘ
+        </button>
+      </div>
       <input
         ref={fileRef}
         type="file"
@@ -78,22 +79,23 @@ export function LibraryDrawer(props: {
           }
         }}
       />
-      <p className="drawer-note">
-        可以匯入 Legato 文字檔、ABC（.abc）、MusicXML（.musicxml、.mxl），或樂譜的 PDF、照片（自動辨識）。也可以直接把檔案拖進網頁。
-      </p>
       <p className="drawer-note privacy-note">
-        🔒 譜只存在這個瀏覽器，不會上傳雲端；清除瀏覽資料會不見，請記得備份。
-        {OMR_URL && (
-          <>
-            {' '}
-            用 Audiveris 辨識 PDF 或圖片時，檔案會傳到辨識伺服器，一小時內刪除；辨識使用{' '}
-            <a href="https://github.com/Audiveris/audiveris" target="_blank" rel="noreferrer">
+        🔒 你的專案和譜只存在這個瀏覽器，不會被收集或外流。
+        {OMR_URL && '辨識時檔案暫時傳到伺服器，一小時內刪除。'}
+        清除瀏覽資料會消失，請記得備份。
+      </p>
+      {help && (
+        <div className="drawer-help">
+          <p>可以匯入 Legato 文字檔、ABC、MusicXML，或樂譜的 PDF、照片（自動辨識）。也可以直接把檔案拖進網頁。</p>
+          <p>
+            想在自己的電腦上辨識 PDF 或照片：下載並安裝{' '}
+            <a href="https://audiveris.com/" target="_blank" rel="noreferrer">
               Audiveris
             </a>
-            （AGPL 開放原始碼）。
-          </>
-        )}
-      </p>
+            ，轉成 MusicXML 再匯入。檔案不會離開你的電腦。
+          </p>
+        </div>
+      )}
       {lib.projects.map((p) => (
         <section className="project" key={p.id}>
           <div className="project-head">

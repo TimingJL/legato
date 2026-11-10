@@ -295,6 +295,22 @@ export class Player {
     return this.ctx ? Math.max(0, this.startedAt - this.ctx.currentTime) : 0;
   }
 
+  /** The live audio context, resumed. A metronome shares it so clicks stay in time. */
+  async output(): Promise<AudioContext> {
+    return (await this.wake()) as AudioContext;
+  }
+
+  /** Clock of the playback in progress, or null when nothing is playing. */
+  timeline(): { ctx: AudioContext; startedAt: number; secPerWhole: number; offsetWhole: number } | null {
+    if (!this.playing || !(this.ctx instanceof AudioContext)) return null;
+    return {
+      ctx: this.ctx,
+      startedAt: this.startedAt,
+      secPerWhole: this.secPerWhole,
+      offsetWhole: this.offsetWhole,
+    };
+  }
+
   stop() {
     this.run++; // cancels a play() still waiting for its instruments
     window.clearTimeout(this.endTimer);

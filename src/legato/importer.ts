@@ -149,7 +149,7 @@ export async function importFile(
     return fromRecognized(await recognizeScore(file, hash, onProgress, signal), file.name, hash);
   }
 
-  if (isHeic(file)) throw new Error('AI 辨識讀不了 HEIC 照片，請先轉成 JPG，或改用 Audiveris 辨識');
+  if (isHeic(file)) throw new Error('AI 辨識讀不了 HEIC 照片，請先轉成 JPG，或改用自動辨識');
 
   const cached = cacheGet(hash);
   if (cached) {
@@ -176,7 +176,7 @@ export async function importFile(
   };
   // The deployed site has no recognition server (it runs with `npm run dev` / `preview`).
   if (res.status === 404 || res.status === 405) {
-    throw new Error('線上版還沒開放直接辨識照片／PDF。請改用譜庫裡的「用 ChatGPT／Gemini 轉換照片」。');
+    throw new Error('線上版還沒開放用 AI 直接辨識照片／PDF。');
   }
   if (!res.ok || !body.text) throw new Error(body.error ?? `辨識失敗（${res.status}）`);
 

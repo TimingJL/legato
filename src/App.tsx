@@ -42,6 +42,8 @@ import {
 } from './legato/importer';
 import { OMR_URL } from './legato/omr';
 import { measureCount, measureStarts } from './legato/measures';
+import { Metronome, beatsInScore, beatsPerBar, placeAt } from './legato/metronome';
+import { MetronomeDialog } from './components/MetronomeDialog';
 import { drawOverlay } from './legato/overlay';
 import { applyTheme, effectiveTheme, loadTheme, systemPrefersDark, type ThemeChoice } from './legato/theme';
 import { LibraryDrawer } from './components/LibraryDrawer';
@@ -53,6 +55,11 @@ import * as E from './legato/edit';
 import './App.css';
 
 const MIN_BPM = 20;
+
+function storedNum(key: string, fallback: number, min: number, max: number): number {
+  const n = Number(localStorage.getItem(key));
+  return Number.isFinite(n) && n >= min && n <= max ? Math.round(n) : fallback;
+}
 const MAX_BPM = 300;
 
 interface Practice {
@@ -181,6 +188,13 @@ export default function App() {
   const [bpmOverride, setBpmOverride] = useState<number | null>(null);
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  // Clicks with the score. Remembered. Solo practice uses the same switch.
+  const [clickOn, setClickOn] = useState(() => localStorage.getItem('legato:metronome') === '1');
+  const [metroSolo, setMetroSolo] = useState(false);
+  const [metroOpen, setMetroOpen] = useState(false);
+  const [metroBpm, setMetroBpm] = useState(() => storedNum('legato:metroBpm', 100, 30, 300));
+  const [metroBeats, setMetroBeats] = useState(() => storedNum('legato:metroBeats', 4, 1, 12));
+  const [place, setPlace] = useState<{ measure: number; beat: number } | null>(null);
   // Position (whole notes) where playback was paused, or null when stopped.
   const [pausedAt, setPausedAt] = useState<number | null>(null);
   // Practice range in measure numbers (inclusive), and whether to loop it.
@@ -241,6 +255,10 @@ export default function App() {
   const scrolledFor = useRef('');
   const playerRef = useRef<Player | null>(null);
   const timingRef = useRef<InstanceType<typeof abcjs.TimingCallbacks> | null>(null);
+  const metroRef = useRef<Metronome | null>(null);
+  const clickOnRef = useRef(clickOn);
+  clickOnRef.current = clickOn;
+  const metro = () => (metroRef.current ??= new Metronome());
   // Notes lit up during playback, per voice: a held note stays lit until that
   // voice moves on, however much the other voices move meanwhile.
   const highlighted = useRef(new Map<number, Element[]>());
@@ -508,6 +526,8 @@ export default function App() {
   const halt = useCallback((keepLit = false) => {
     playerRef.current?.stop();
     timingRef.current?.stop();
+    metroRef.current?.stop();
+    setMetroSolo(false);
     if (!keepLit) clearHighlight();
     setPlaying(false);
     setLoading(false);
@@ -636,9 +656,23 @@ export default function App() {
       if (!started) return;
       setLoading(false);
       setPlaying(true);
+      if (clickOnRef.current) {
+        const timeline = player().timeline();
+        if (timeline) {
+          const end = to ?? starts[starts.length - 1] ?? from;
+          metro().follow(
+            timeline.ctx,
+            beatsInScore(starts, score.meter, from, end),
+            (w) => timeline.startedAt + (w - timeline.offsetWhole) * timeline.secPerWhole,
+          );
+        }
+      }
 
+      // abcjs counts this tempo in the meter's beat (a half note in 2/2, a dotted
+      // quarter in 6/8), while the audio counts quarter notes.
+      const beatBpm = qpm / (4 * tune.getBeatLength());
       const timing = new abcjs.TimingCallbacks(tune, {
-        qpm,
+        qpm: beatBpm,
         eventCallback: (ev) => {
           if (!ev?.elements) {
             clearHighlight();
@@ -665,11 +699,16 @@ export default function App() {
           return undefined;
         },
       });
+      // The constructor rounds qpm down to a whole number (66.7 → 66 in 6/8), which drifts.
+      if (!Number.isInteger(beatBpm)) {
+        (timing as unknown as { qpm: number }).qpm = beatBpm;
+        timing.replaceTarget(tune);
+      }
       timingRef.current = timing;
       const fromSeconds = (from * 240) / qpm;
       window.setTimeout(() => timing.start(fromSeconds, 'seconds'), player().leadIn() * 1000);
     },
-    [tune, mix, bpm, score.transpose, parsed.writtenOffsets, halt, scrollToPlaying],
+    [tune, mix, bpm, score.meter, score.transpose, parsed.writtenOffsets, starts, halt, scrollToPlaying],
   );
 
   // Scrolling the score by hand stops following the playback.
@@ -1242,6 +1281,74 @@ export default function App() {
     if (playerRef.current?.playing) void play(playerRef.current.position());
   }, [bpm, play]);
 
+  useEffect(() => {
+    if (!metroSolo) return;
+    let cancel = false;
+    void player().output().then((ctx) => {
+      if (cancel || playerRef.current?.playing) return;
+      metro().alone(ctx, metroBpm, metroBeats);
+    });
+    return () => {
+      cancel = true;
+    };
+  }, [metroSolo, metroBpm, metroBeats]);
+
+  useEffect(() => {
+    localStorage.setItem('legato:metronome', clickOn ? '1' : '0');
+    localStorage.setItem('legato:metroBpm', String(metroBpm));
+    localStorage.setItem('legato:metroBeats', String(metroBeats));
+  }, [clickOn, metroBpm, metroBeats]);
+
+  useEffect(() => {
+    if (!playing && !metroSolo) {
+      setPlace(null);
+      return;
+    }
+    let frame = 0;
+    const tick = () => {
+      const next = playing
+        ? placeAt(playerRef.current?.position() ?? 0, starts, score.meter)
+        : metroRef.current?.soloPlace();
+      if (next) setPlace((prev) => (prev && prev.measure === next.measure && prev.beat === next.beat ? prev : next));
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, metroSolo, starts, score.meter]);
+
+  const setClicks = (next: boolean) => {
+    setClickOn(next);
+    if (!playing) return;
+    if (!next) {
+      metro().stop();
+      return;
+    }
+    const timeline = player().timeline();
+    if (!timeline) return;
+    const from = player().position();
+    const end = toOf(from);
+    metro().follow(
+      timeline.ctx,
+      beatsInScore(starts, score.meter, from, end),
+      (w) => timeline.startedAt + (w - timeline.offsetWhole) * timeline.secPerWhole,
+    );
+  };
+
+  const toggleSolo = () => {
+    if (metroSolo) {
+      metro().stop();
+      setMetroSolo(false);
+      return;
+    }
+    if (playing) halt();
+    setMetroSolo(true);
+  };
+
+  const toOf = (from: number) => {
+    const rangeEnd = loopRef.current.rangeWhole;
+    return rangeEnd && from < rangeEnd.to - 1e-9 ? rangeEnd.to : (starts[starts.length - 1] ?? from);
+  };
+
   useEffect(() => () => stop(), [stop]);
 
   useEffect(() => {
@@ -1495,6 +1602,29 @@ export default function App() {
               <FocusIcon />
             </button>
           )}
+          {(playing || metroSolo) && place && (
+            <span className="place" role="status">
+              第 {place.measure} 小節 · 第 {place.beat} 拍
+            </span>
+          )}
+          <div className="chip-group" role="group" aria-label="節拍器">
+            <button
+              className={metroOpen || metroSolo ? 'on' : ''}
+              aria-pressed={metroOpen || metroSolo}
+              onClick={() => setMetroOpen(true)}
+              title="打開單獨的節拍器"
+            >
+              節拍器
+            </button>
+            <button
+              className={clickOn ? 'on' : ''}
+              aria-pressed={clickOn}
+              onClick={() => setClicks(!clickOn)}
+              title={clickOn ? '播放時一起打拍（再按一下關閉）' : '播放時一起打拍'}
+            >
+              播放打拍
+            </button>
+          </div>
           <button className="chip" onClick={() => setSettingsOpen(true)} title="播放與聲部設定">
             <span>♩ = {bpm}</span>
             <span className="sep">·</span>
@@ -1724,11 +1854,29 @@ export default function App() {
         setLib={setLib}
         onImport={(f) => void onImport(f)}
         importing={importing !== null}
-        onExternalAi={() => setExternalOpen(true)}
         onExport={(doc) => {
           setLibraryOpen(false);
           setExportOther(doc.id === lib.current.scoreId ? null : doc);
           setExportOpen(true);
+        }}
+      />
+
+      <MetronomeDialog
+        open={metroOpen}
+        onClose={() => setMetroOpen(false)}
+        bpm={metroBpm}
+        beats={metroBeats}
+        running={metroSolo}
+        measure={metroSolo ? place?.measure ?? null : null}
+        beat={metroSolo ? place?.beat ?? null : null}
+        scoreBpm={bpm}
+        scoreBeats={beatsPerBar(score.meter)}
+        onBpm={(n) => setMetroBpm(Math.min(300, Math.max(30, Math.round(n))))}
+        onBeats={(n) => setMetroBeats(Math.min(12, Math.max(1, Math.round(n) || 1)))}
+        onToggle={toggleSolo}
+        onUseScore={() => {
+          setMetroBpm(Math.min(300, Math.max(30, bpm)));
+          setMetroBeats(beatsPerBar(score.meter));
         }}
       />
 
@@ -1791,7 +1939,7 @@ export default function App() {
               </button>
             )}
           </div>
-          <p className="setting-note">只影響練習播放，不會改到譜上的速度。</p>
+          <p className="setting-note">只影響練習播放，不會改到譜上的速度。節拍器有自己的速度。</p>
         </section>
 
         <section className="setting-group">
@@ -2041,7 +2189,7 @@ export default function App() {
           </header>
           <div className="modal-body route-choices">
             <button className="route-choice" onClick={() => chooseRoute('omr')}>
-              <strong>Audiveris 自動辨識</strong>
+              <strong>自動辨識</strong>
               <span>掃描檔、樂譜軟體輸出的圖、清楚的截圖，或正面平拍、光線均勻的照片</span>
             </button>
             <button className="route-choice" onClick={() => chooseRoute('ai')}>
