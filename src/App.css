@@ -103,6 +103,11 @@ button.chip {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+button.chip.on {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
 .chip .sep {
   color: var(--muted);
 }
@@ -214,10 +219,18 @@ input.rename {
 /* ---------- Workspace ---------- */
 
 .workspace {
+  position: relative;
   flex: 1;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   min-height: 0;
+}
+.workspace-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .score-pane {
@@ -922,6 +935,13 @@ button.import {
   fill: var(--select-strong);
   pointer-events: none;
 }
+.marquee {
+  position: fixed;
+  z-index: 20;
+  border: 1px solid var(--select-strong);
+  background: var(--select);
+  pointer-events: none;
+}
 
 .selection-bar {
   display: flex;
@@ -1145,8 +1165,20 @@ button.import {
   flex-wrap: wrap;
 }
 .edit-toggle {
-  margin-left: auto;
   flex-shrink: 0;
+}
+.score-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.part-mark {
+  margin: 2px 8px 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 /* Zoom floats over the bottom-right corner of the score instead of taking a row. */
 .zoom.floating {
@@ -1194,8 +1226,269 @@ button.icon.follow.on {
 .notes-dialog {
   width: min(520px, calc(100vw - 32px));
 }
-.route-dialog {
+.route-dialog,
+.patch-dialog {
   width: min(460px, calc(100vw - 32px));
+}
+.patch-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 8px 0 4px;
+  padding: 32px 16px;
+  border: 2px dashed var(--line);
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.patch-drop.hot,
+.patch-drop:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.patch-drop strong {
+  font-size: 15px;
+}
+.patch-drop span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.patch-modes {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.patch-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.patch-mode > label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 4.5em;
+  font-size: 14px;
+  cursor: pointer;
+}
+.patch-mode input[type='radio'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.patch-place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+}
+.patch-place input[type='number'] {
+  width: 4.5em;
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: inherit;
+}
+.patch-before {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.patch-files {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.patch-files li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.patch-files .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.patch-files button.icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.module-rail {
+  flex: none;
+  width: min(340px, 46vw);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+.module-rail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.module-rail-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.module-rail-head .setting-note {
+  margin: 2px 0 0;
+}
+.module-rail-body {
+  flex: 1;
+  overflow: auto;
+  padding: 12px;
+}
+.module-rail-section {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.module-rail .patch-drop {
+  padding: 18px 12px;
+}
+.module-start {
+  width: 100%;
+  margin-top: 10px;
+}
+.module-rail-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}
+.module-rail-foot .setting-note {
+  margin: 0;
+}
+.module-cards {
+  display: grid;
+  gap: 10px;
+}
+.module-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--paper);
+}
+.module-thumb-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--paper);
+  cursor: pointer;
+}
+.module-thumb-btn:hover {
+  background: var(--accent-soft);
+}
+.module-thumb {
+  height: 84px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+}
+.module-thumb svg {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain;
+  object-position: center;
+}
+.module-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.module-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.module-card-foot .icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.module-name {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: inherit;
+}
+@media (max-width: 800px) {
+  .module-rail {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 6;
+    width: min(320px, 88vw);
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12);
+  }
+}
+.map-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+.map-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+.map-row span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.map-row small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.map-row select {
+  min-width: 0;
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: inherit;
 }
 .route-choices {
   display: grid;

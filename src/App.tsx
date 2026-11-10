@@ -32,6 +32,7 @@ import {
   type Library,
 } from './legato/library';
 import { Drawer } from './components/Drawer';
+import { ModuleRail } from './components/ModuleRail';
 import {
   importFile,
   isScoreImage,
@@ -42,6 +43,8 @@ import {
 } from './legato/importer';
 import { OMR_URL } from './legato/omr';
 import { measureCount, measureStarts } from './legato/measures';
+import { deleteMeasures, insertScore, joinScores, scoreVoices, spliceScore } from './legato/splice';
+import { loadModules, rememberModule, renameModule, saveModules, type ScoreModule } from './legato/modules';
 import { Metronome, beatsInScore, beatsPerBar, placeAt } from './legato/metronome';
 import { MetronomeDialog } from './components/MetronomeDialog';
 import { PartMenu } from './components/PartMenu';
@@ -181,6 +184,73 @@ function dropHeaderNotes(src: string): string {
   return [...lines.slice(0, start), ...lines.slice(i)].join('\n');
 }
 
+function wholeNumber(raw: string): number | null {
+  if (!raw.trim()) return null;
+  const n = Number(raw);
+  return Number.isInteger(n) ? n : null;
+}
+
+function patchJob(
+  mode: 'replace' | 'insert',
+  fromRaw: string,
+  toRaw: string,
+  where: 'start' | 'before' | 'end',
+  beforeRaw: string,
+  total: number,
+): { ok: true; job: PatchJob } | { ok: false; reason: string } {
+  if (mode === 'replace') {
+    const from = wholeNumber(fromRaw);
+    const to = wholeNumber(toRaw);
+    if (from === null || to === null) return { ok: false, reason: '請填要取代第幾小節到第幾小節。' };
+    if (total < 1) return { ok: false, reason: '這份譜還沒有小節，可以改成插入。' };
+    if (from < 1 || to > total) return { ok: false, reason: `這份譜只有 ${total} 小節。` };
+    if (to < from) return { ok: false, reason: '開始的小節要在結束的小節前面。' };
+    return { ok: true, job: { mode: 'replace', from, to } };
+  }
+  if (where === 'start') return { ok: true, job: { mode: 'insert', at: 1, where } };
+  if (where === 'end') return { ok: true, job: { mode: 'insert', at: total + 1, where } };
+  const at = wholeNumber(beforeRaw);
+  if (at === null) return { ok: false, reason: '請填要插在第幾小節之前。' };
+  if (at < 1 || at > total + 1) return { ok: false, reason: `請填 1 到 ${total + 1}。${total + 1} 就是最後面。` };
+  return { ok: true, job: { mode: 'insert', at, where } };
+}
+
+type PatchJob =
+  | { mode: 'replace'; from: number; to: number }
+  | { mode: 'insert'; at: number; where: 'start' | 'before' | 'end' };
+
+type VoiceMapPrompt = {
+  text: string;
+  job: PatchJob;
+  reason: string;
+  base: { name: string; clef: string }[];
+  incoming: { name: string; clef: string }[];
+  mapping: number[];
+};
+
+const CLEF_LABEL: Record<string, string> = {
+  treble: '高音譜號',
+  bass: '低音譜號',
+  alto: '中音譜號',
+  tenor: '次中音譜號',
+  'treble-8': '高音譜號（低八度）',
+  'bass-8': '低音譜號（低八度）',
+  perc: '打擊',
+};
+
+function clefLabel(clef: string): string {
+  return CLEF_LABEL[clef] ?? clef;
+}
+
+function patchWhere(job: PatchJob): string {
+  if (job.mode === 'replace') {
+    return `取代${job.from === job.to ? `第 ${job.from} 小節` : `第 ${job.from}–${job.to} 小節`}`;
+  }
+  if (job.where === 'start') return '插在最前面';
+  if (job.where === 'end') return '插在最後面';
+  return `插在第 ${job.at} 小節之前`;
+}
+
 export default function App() {
   const [lib, setLib] = useState<Library>(initialLibrary);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -246,6 +316,8 @@ export default function App() {
   const importAbortRef = useRef<AbortController | null>(null);
   // An image waiting for the person to pick how it is recognized.
   const [routeFile, setRouteFile] = useState<File | null>(null);
+  // A correction batch that still needs a recognition route for its photos.
+  const [routePatch, setRoutePatch] = useState<File[] | null>(null);
   // Editing on the staff: on/off, the selected note, and the length new notes get.
   const [editing, setEditing] = useState(false);
   // Phones: 100% fills the screen width (half of a phone is too small to tap notes).
@@ -268,6 +340,8 @@ export default function App() {
   const [inputDur, setInputDur] = useState(1 / 4);
   const undoRef = useRef<{ src: string; sel: E.Sel | null }[]>([]);
   const redoRef = useRef<{ src: string; sel: E.Sel | null }[]>([]);
+  const [hist, setHist] = useState(0);
+  const noteHist = () => setHist((n) => n + 1);
 
   const scoreRef = useRef<HTMLDivElement>(null);
   // The tune that is on screen right now. Effects that run in the same commit as a
@@ -290,6 +364,7 @@ export default function App() {
   // Whether abcjs reported the current click as a click on a note (reset on
   // every press; a click that isn't clears the selection).
   const noteClicked = useRef(false);
+  const marqueeRef = useRef(false);
   const clickRef = useRef<
     (c: { whole: number; measure: number; startChar: number; shift: boolean; dragStep: number }) => void
   >(() => {});
@@ -301,6 +376,34 @@ export default function App() {
   });
 
   const src = currentScore(lib).src;
+  const srcRef = useRef(src);
+  srcRef.current = src;
+  const patchRef = useRef<PatchJob | null>(null);
+  const patchInputRef = useRef<HTMLInputElement>(null);
+  const [patchMode, setPatchMode] = useState<'replace' | 'insert'>('replace');
+  const [patchFrom, setPatchFrom] = useState('');
+  const [patchTo, setPatchTo] = useState('');
+  const [insertWhere, setInsertWhere] = useState<'start' | 'before' | 'end'>('start');
+  const [insertBefore, setInsertBefore] = useState('');
+  const [patchHot, setPatchHot] = useState(false);
+  const [patchFiles, setPatchFiles] = useState<File[]>([]);
+  const [modules, setModules] = useState<ScoreModule[]>(loadModules);
+  const [modulesOpen, setModulesOpen] = useState(false);
+  const modulesOpenRef = useRef(false);
+  modulesOpenRef.current = modulesOpen;
+  const [moduleDraft, setModuleDraft] = useState<{ id: string; name: string } | null>(null);
+  const skipModuleName = useRef(false);
+  const [voiceMap, setVoiceMap] = useState<VoiceMapPrompt | null>(null);
+  // Scores imported before modules existed still live in the library. Keep them once.
+  useEffect(() => {
+    if (localStorage.getItem('legato:modules') !== null) return;
+    let next: ScoreModule[] = [];
+    for (const project of lib.projects) {
+      for (const score of project.scores) next = rememberModule(next, score.src);
+    }
+    saveModules(next);
+    setModules(next);
+  }, [lib.projects]);
   const setSrc = useCallback(
     (next: string | ((s: string) => string)) =>
       setLib((l) =>
@@ -685,6 +788,7 @@ export default function App() {
     setVoiceMenu(null);
     undoRef.current = [];
     redoRef.current = [];
+    setHist((n) => n + 1);
     const view = loadPartView(scoreId);
     const known = view && 'id' in view && (partStoreRef.current[scoreId] ?? []).some((p) => p.id === view.id);
     if (known && view && 'id' in view) {
@@ -865,6 +969,7 @@ export default function App() {
   // Click: put the caret on the note. Shift+click (or the touch "extend" button):
   // select whole measures from the caret's measure to the clicked one.
   clickRef.current = ({ whole, measure, startChar, shift, dragStep }) => {
+    if (marqueeRef.current) return;
     if (editing && !shift && !extendNext) {
       const hit = E.abcToSrc(sheet.lineMap, startChar);
       if (hit) {
@@ -902,6 +1007,27 @@ export default function App() {
     setExtendNext(false);
   };
 
+  const cutMeasures = () => {
+    if (!activeRange) return;
+    const result = deleteMeasures(src, activeRange.from, activeRange.to);
+    if (!result.ok) {
+      setToast(result.reason);
+      return;
+    }
+    if (playing) halt();
+    undoRef.current.push({ src, sel });
+    redoRef.current = [];
+    noteHist();
+    setSrc(result.src);
+    setSel(null);
+    setCaret(null);
+    setRange(null);
+    setExtendNext(false);
+    setPausedAt(null);
+    const span = activeRange.from === activeRange.to ? `第 ${activeRange.from} 小節` : `第 ${activeRange.from}–${activeRange.to} 小節`;
+    setToast(`已刪除${span}。`);
+  };
+
   // A click on the score's empty space (not on a note) lets go of everything:
   // the range, the start point, and the note being edited.
   const emptyClickRef = useRef<() => void>(() => {});
@@ -919,7 +1045,10 @@ export default function App() {
       if (!(me.target as Element | null)?.closest?.('.score-pane')) return;
       // abcjs picks the note nearest the pointer, so the target alone can't tell:
       // it reports note clicks (on mouseup) before the click event.
-      if (noteClicked.current) return;
+      if (noteClicked.current || marqueeRef.current) {
+        marqueeRef.current = false;
+        return;
+      }
       const t = me.target as Element | null;
       if (t?.closest('button, a, input, select, textarea, .abcjs-voice-name, .zoom, .chord-ghost, .score-bar, [role="toolbar"]')) return;
       // Don't undo a text selection drag (e.g. copying lyrics).
@@ -934,6 +1063,86 @@ export default function App() {
       document.removeEventListener('click', onClick);
     };
   }, []);
+
+  // Drag a box across the score to select the measures it covers.
+  // The box can start on the empty paper around the staves, not only on the notes.
+  useEffect(() => {
+    const root = scoreRef.current;
+    const pane = root?.closest<HTMLElement>('.score-pane');
+    if (!root || !pane || editing) return;
+    let origin: { x: number; y: number } | null = null;
+    let band: HTMLDivElement | null = null;
+    let dragged = false;
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0 || e.shiftKey) return;
+      const t = e.target as Element | null;
+      if (!t || !pane.contains(t)) return;
+      if (t.closest('button, a, input, select, textarea, .score-bar, .zoom, .abcjs-voice-name')) return;
+      const box = pane.getBoundingClientRect();
+      if (e.clientX > box.left + pane.clientWidth || e.clientY > box.top + pane.clientHeight) return;
+      origin = { x: e.clientX, y: e.clientY };
+      dragged = false;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!origin) return;
+      const w = Math.abs(e.clientX - origin.x);
+      const h = Math.abs(e.clientY - origin.y);
+      if (!dragged && w + h < 8) return;
+      dragged = true;
+      marqueeRef.current = true;
+      e.preventDefault();
+      if (!band) {
+        band = document.createElement('div');
+        band.className = 'marquee';
+        document.body.appendChild(band);
+      }
+      band.style.left = `${Math.min(origin.x, e.clientX)}px`;
+      band.style.top = `${Math.min(origin.y, e.clientY)}px`;
+      band.style.width = `${w}px`;
+      band.style.height = `${h}px`;
+    };
+    const finish = (e: PointerEvent) => {
+      if (!origin) return;
+      const start = origin;
+      origin = null;
+      band?.remove();
+      band = null;
+      if (!dragged) return;
+      const x1 = Math.min(start.x, e.clientX);
+      const y1 = Math.min(start.y, e.clientY);
+      const x2 = Math.max(start.x, e.clientX);
+      const y2 = Math.max(start.y, e.clientY);
+      let from = Infinity;
+      let to = -Infinity;
+      for (const el of root.querySelectorAll<SVGGraphicsElement>('[class*="abcjs-mm"]')) {
+        const b = el.getBoundingClientRect();
+        if (!b.width && !b.height) continue;
+        if (b.right < x1 || b.left > x2 || b.bottom < y1 || b.top > y2) continue;
+        const m = el.getAttribute('class')?.match(/(?:^|\s)abcjs-mm(\d+)/);
+        if (!m) continue;
+        const n = Number(m[1]) + 1;
+        from = Math.min(from, n);
+        to = Math.max(to, n);
+      }
+      if (from <= to) {
+        setRange({ from, to });
+        setCaret(null);
+        setExtendNext(false);
+      }
+      window.setTimeout(() => {
+        marqueeRef.current = false;
+      }, 80);
+    };
+    pane.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finish);
+    return () => {
+      band?.remove();
+      pane.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+    };
+  }, [editing, tune]);
 
   // ---------- Editing on the staff ----------
 
@@ -963,6 +1172,7 @@ export default function App() {
     undoRef.current.push({ src, sel });
     if (undoRef.current.length > 200) undoRef.current.shift();
     redoRef.current = [];
+    noteHist();
     setSrc(edit.src);
     setSel(edit.sel);
     if (sound) {
@@ -975,6 +1185,7 @@ export default function App() {
     const prev = undoRef.current.pop();
     if (!prev) return;
     redoRef.current.push({ src, sel });
+    noteHist();
     setSrc(prev.src);
     setSel(prev.sel);
   };
@@ -982,6 +1193,7 @@ export default function App() {
     const next = redoRef.current.pop();
     if (!next) return;
     undoRef.current.push({ src, sel });
+    noteHist();
     setSrc(next.src);
     setSel(next.sel);
   };
@@ -1371,12 +1583,15 @@ export default function App() {
   keysRef.current = (e) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.closest('input, textarea, select, [contenteditable]') || t.closest('[role="dialog"]'))) return;
-    if (settingsOpen || libraryOpen || exportOpen || notesOpen || infoOpen || routeFile) return;
-    // Undo / redo work in every mode (voice changes from the score menu are undoable too).
+    if (settingsOpen || libraryOpen || exportOpen || notesOpen || infoOpen || routeFile || routePatch || voiceMap)
+      return;
+    // Undo / redo: Command+Z and Control+Z both step back. Shift, or Y, steps forward.
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
+    const key = e.key.toLowerCase();
+    const undoKey = key === 'z' || key === 'y' || e.code === 'KeyZ' || e.code === 'KeyY';
+    if (mod && undoKey) {
       e.preventDefault();
-      if (e.key.toLowerCase() === 'y' || e.shiftKey) redo();
+      if (key === 'y' || e.code === 'KeyY' || e.shiftKey) redo();
       else undo();
       return;
     }
@@ -1384,11 +1599,20 @@ export default function App() {
       e.preventDefault();
       return;
     }
+    if ((e.key === 'Backspace' || e.key === 'Delete') && activeRange && !editing) {
+      e.preventDefault();
+      cutMeasures();
+      return;
+    }
     if (e.code === 'Space') {
       e.preventDefault();
       if (playing) pause();
       else void play(pausedAt ?? undefined);
     } else if (e.key === 'Escape') {
+      if (modulesOpenRef.current) {
+        closePatch();
+        return;
+      }
       if (range || extendNext) clearSelection();
       else if (caret) setCaret(null);
     }
@@ -1482,12 +1706,39 @@ export default function App() {
 
   useEffect(() => () => stop(), [stop]);
 
+  const closePatch = () => {
+    modulesOpenRef.current = false;
+    setModulesOpen(false);
+    setPatchHot(false);
+    setPatchFiles([]);
+    setModuleDraft(null);
+  };
+  const addPatchFiles = (list: ArrayLike<File>) => {
+    const next = Array.from(list);
+    if (next.length) setPatchFiles((cur) => [...cur, ...next]);
+  };
+  const movePatchFile = (index: number, dir: -1 | 1) => {
+    setPatchFiles((cur) => {
+      const to = index + dir;
+      if (to < 0 || to >= cur.length) return cur;
+      const next = cur.slice();
+      const [item] = next.splice(index, 1);
+      next.splice(to, 0, item);
+      return next;
+    });
+  };
+
   useEffect(() => {
-    if (!routeFile) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setRouteFile(null);
+    if (!routeFile && !routePatch) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      patchRef.current = null;
+      setRouteFile(null);
+      setRoutePatch(null);
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [routeFile]);
+  }, [routeFile, routePatch]);
 
   useEffect(() => {
     if (!notesOpen) return;
@@ -1577,20 +1828,118 @@ export default function App() {
   };
 
   const chooseRoute = (route: Route) => {
+    const batch = routePatch;
     const file = routeFile;
     setRouteFile(null);
-    if (!file) return;
+    setRoutePatch(null);
+    const files = batch ?? (file ? [file] : []);
+    if (!files.length) return;
     // The built-in AI recognizer only exists on the dev server; online, use the person's own AI chat.
     if (route === 'ai' && !import.meta.env.DEV) {
+      patchRef.current = null;
+      if (batch && batch.length > 1) {
+        setToast('線上版的 AI 轉換一次只能處理一個檔案。請改用自動辨識，或一次修正一頁。');
+        return;
+      }
       setExternalOpen(true);
-      setToast(`照著步驟複製指令，再把《${file.name}》拖進 AI 對話`);
+      setToast(`照著步驟複製指令，再把《${files[0].name}》拖進 AI 對話`);
       return;
     }
-    void runImport(file, route);
+    if (batch) void runPatch(batch, route);
+    else void runImport(file!, route);
   };
 
   const runImport = (file: File, route?: Route) =>
     track(file.name, (signal) => importFile(file, setImportProgress, route, signal));
+
+  const keepModule = (text: string) => {
+    setModules((prev) => {
+      const next = rememberModule(prev, text);
+      if (next !== prev) saveModules(next);
+      return next;
+    });
+  };
+
+  const rememberScore = () => {
+    undoRef.current.push({ src: srcRef.current, sel });
+    if (undoRef.current.length > 200) undoRef.current.shift();
+    redoRef.current = [];
+    noteHist();
+  };
+
+  const finishPatch = (text: string) => {
+    const patch = patchRef.current;
+    patchRef.current = null;
+    if (!patch) return false;
+    keepModule(text);
+    const result =
+      patch.mode === 'insert'
+        ? insertScore(srcRef.current, text, patch.at)
+        : spliceScore(srcRef.current, text, patch.from, patch.to);
+    if (result.ok) {
+      rememberScore();
+      setSrc(result.src);
+      setRange(null);
+      setToast(`已用匯入${patchWhere(patch)}，放進 ${result.brought} 小節。⌘Z 或 Ctrl+Z 可以復原。`);
+      return true;
+    }
+    if (result.mappable) {
+      const base = scoreVoices(srcRef.current);
+      const incoming = scoreVoices(text);
+      setVoiceMap({
+        text,
+        job: patch,
+        reason: result.reason,
+        base,
+        incoming,
+        mapping: incoming.map((_, i) => (i < base.length ? i : -1)),
+      });
+      return true;
+    }
+    setLib((l) => actions.addScore(l, l.current.projectId, text));
+    setToast(`${result.reason}已另外存成一份新的譜。`);
+    return true;
+  };
+
+  const keepImported = (prompt: VoiceMapPrompt, reason = prompt.reason) => {
+    setVoiceMap(null);
+    setLib((l) => actions.addScore(l, l.current.projectId, prompt.text));
+    setToast(`${reason}已另外存成一份新的譜。`);
+  };
+
+  const applyVoiceMap = () => {
+    if (!voiceMap) return;
+    if (!voiceMap.mapping.some((n) => n >= 0)) {
+      setToast('請至少對上一個聲部。');
+      return;
+    }
+    const result =
+      voiceMap.job.mode === 'insert'
+        ? insertScore(srcRef.current, voiceMap.text, voiceMap.job.at, voiceMap.mapping)
+        : spliceScore(srcRef.current, voiceMap.text, voiceMap.job.from, voiceMap.job.to, voiceMap.mapping);
+    if (!result.ok) {
+      keepImported(voiceMap, result.reason);
+      return;
+    }
+    setVoiceMap(null);
+    rememberScore();
+    setSrc(result.src);
+    setRange(null);
+    setToast(`已用匯入${patchWhere(voiceMap.job)}，放進 ${result.brought} 小節。⌘Z 或 Ctrl+Z 可以復原。`);
+  };
+
+  useEffect(() => {
+    if (!voiceMap) return;
+    const prompt = voiceMap;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setVoiceMap(null);
+      setLib((l) => actions.addScore(l, l.current.projectId, prompt.text));
+      setToast(`${prompt.reason}已另外存成一份新的譜。`);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [voiceMap]);
 
   /** Show the busy banner while `work` runs (cancellable), then add the score it produces. */
   const track = async (name: string, work: (signal: AbortSignal) => Promise<ImportOutcome>) => {
@@ -1603,17 +1952,136 @@ export default function App() {
       outcome = await work(abort.signal);
     } catch (err) {
       setImporting(null);
+      patchRef.current = null;
       setToast(abort.signal.aborted ? `已取消辨識《${name}》` : (err as Error).message);
       return;
     } finally {
       importAbortRef.current = null;
     }
     setImporting(null);
+    if (finishPatch(outcome.text)) return;
+    keepModule(outcome.text);
     setLib((l) => actions.addScore(l, l.current.projectId, outcome.text));
     const n = headerNotes(outcome.text).length + parseLegato(outcome.text).errors.length;
     const message = n ? `${outcome.message}（有 ${n} 個提醒）` : outcome.message;
     setToast(message);
     setToastAction(n ? { for: message, label: '查看', run: () => setNotesOpen(true) } : null);
+  };
+
+  const runPatch = async (files: File[], route?: Route) => {
+    const abort = new AbortController();
+    importAbortRef.current = abort;
+    setImportProgress('');
+    const texts: string[] = [];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setImporting(files.length > 1 ? `第 ${i + 1}/${files.length} 個《${file.name}》` : file.name);
+        const outcome = await importFile(
+          file,
+          setImportProgress,
+          isScoreImage(file) ? route : undefined,
+          abort.signal,
+        );
+        texts.push(outcome.text);
+      }
+    } catch (err) {
+      setImporting(null);
+      patchRef.current = null;
+      setToast(abort.signal.aborted ? '已取消辨識' : (err as Error).message);
+      return;
+    } finally {
+      importAbortRef.current = null;
+    }
+    setImporting(null);
+    let text = texts[0] ?? '';
+    if (texts.length > 1) {
+      const joined = joinScores(texts);
+      if (!joined.ok) {
+        patchRef.current = null;
+        texts.forEach(keepModule);
+        setLib((l) => texts.reduce((acc, part) => actions.addScore(acc, acc.current.projectId, part), l));
+        setToast(`${joined.reason}這 ${texts.length} 個檔案已另外各存成一份新的譜。`);
+        return;
+      }
+      text = joined.src;
+    }
+    finishPatch(text);
+  };
+
+  const beginPatch = () => {
+    const files = patchFiles;
+    if (files.length === 0 || importing) return;
+    const job = patchJob(patchMode, patchFrom, patchTo, insertWhere, insertBefore, totalMeasures);
+    if (!job.ok) {
+      setToast(job.reason);
+      return;
+    }
+    patchRef.current = job.job;
+    closePatch();
+    if (OMR_URL && files.some(isScoreImage)) {
+      setRoutePatch(files);
+      return;
+    }
+    void runPatch(files);
+  };
+
+  const beginModule = (mod: ScoreModule) => {
+    if (importing) return;
+    const job = patchJob(patchMode, patchFrom, patchTo, insertWhere, insertBefore, totalMeasures);
+    if (!job.ok) {
+      setToast(job.reason);
+      return;
+    }
+    patchRef.current = job.job;
+    closePatch();
+    finishPatch(mod.src);
+  };
+
+  const dropModule = (id: string) => {
+    setModules((prev) => {
+      const next = prev.filter((m) => m.id !== id);
+      saveModules(next);
+      return next;
+    });
+    setModuleDraft((cur) => (cur?.id === id ? null : cur));
+  };
+
+  const cancelModuleName = () => {
+    skipModuleName.current = true;
+    setModuleDraft(null);
+  };
+
+  const commitModuleName = () => {
+    if (skipModuleName.current) {
+      skipModuleName.current = false;
+      return;
+    }
+    const draft = moduleDraft;
+    setModuleDraft(null);
+    if (!draft) return;
+    const name = draft.name.trim();
+    if (!name) return;
+    setModules((prev) => {
+      const next = renameModule(prev, draft.id, name);
+      if (next !== prev) saveModules(next);
+      return next;
+    });
+  };
+
+  const openPatch = () => {
+    setPatchMode('replace');
+    if (activeRange) {
+      setPatchFrom(String(activeRange.from));
+      setPatchTo(String(activeRange.to));
+      setInsertBefore(String(activeRange.from));
+    } else {
+      setPatchFrom('');
+      setPatchTo('');
+      setInsertBefore('');
+    }
+    setInsertWhere('start');
+    setModulesOpen(true);
   };
   const onImportRef = useRef(onImport);
   onImportRef.current = onImport;
@@ -1637,6 +2105,7 @@ export default function App() {
     const onEnter = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
+      if (modulesOpenRef.current) return;
       depth++;
       setDragging(true);
     };
@@ -1651,10 +2120,17 @@ export default function App() {
       if (depth === 0) setDragging(false);
     };
     const onDrop = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
+      const dropped = Array.from(e.dataTransfer?.files ?? []);
+      if (!dropped.length) return;
       e.preventDefault();
       depth = 0;
       setDragging(false);
+      if (modulesOpenRef.current) {
+        if ((e.target as Element | null)?.closest?.('.patch-drop')) return;
+        setPatchFiles((cur) => [...cur, ...dropped]);
+        setPatchHot(false);
+        return;
+      }
       const file = e.dataTransfer?.files[0];
       if (file) {
         setLibraryOpen(false);
@@ -1805,7 +2281,20 @@ export default function App() {
       </header>
 
       <main className="workspace">
+        <div className="workspace-main">
         <section className="score-pane">
+          <input
+            ref={patchInputRef}
+            type="file"
+            hidden
+            multiple
+            accept=".txt,.legato,.abc,.musicxml,.mxl,.xml,text/plain,application/pdf,image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif"
+            onChange={(e) => {
+              const files = e.target.files;
+              e.target.value = '';
+              if (files) addPatchFiles(files);
+            }}
+          />
           <div className="score-bar">
             {activeRange ? (
               <div className="selection-bar" role="status">
@@ -1821,6 +2310,9 @@ export default function App() {
                     播放一次
                   </button>
                 </div>
+                <button className="toggle" onClick={cutMeasures} title="刪除選取的小節（Delete）">
+                  刪除
+                </button>
                 <button className="toggle" onClick={clearSelection} aria-label="取消選取" title="取消選取（Esc）">
                   ✕
                 </button>
@@ -1840,13 +2332,34 @@ export default function App() {
                   ✕
                 </button>
               </div>
-            ) : (
-              !editing && <p className="hint">點一個音設定起點，按住 Shift 再點另一個音選取一段。空白鍵播放／暫停。</p>
-            )}
+            ) : null}
             {!editing && (
-              <button className="toggle edit-toggle" onClick={startEditing} title="在譜上直接輸入與修改音符">
-                ✎ 編輯譜面
-              </button>
+              <div className="score-actions">
+                <button
+                  type="button"
+                  className="toggle"
+                  onClick={undo}
+                  disabled={undoRef.current.length === 0 || hist < 0}
+                  title="復原上一步（⌘Z 或 Ctrl+Z）"
+                >
+                  復原
+                </button>
+                <button
+                  type="button"
+                  className="toggle"
+                  onClick={redo}
+                  disabled={redoRef.current.length === 0 || hist < 0}
+                  title="重做（⌘⇧Z、Ctrl+Shift+Z 或 Ctrl+Y）"
+                >
+                  重做
+                </button>
+                <button className="toggle" onClick={openPatch} disabled={importing !== null} title="匯入幾頁，取代一段或插入">
+                  用匯入修正
+                </button>
+                <button className="toggle edit-toggle" onClick={startEditing} title="在譜上直接輸入與修改音符">
+                  ✎ 編輯
+                </button>
+              </div>
             )}
             {editing && (
               <EditToolbar
@@ -1903,6 +2416,12 @@ export default function App() {
             className="score"
             style={{ width: `${(layout === 'auto' ? 1 : zoom) * (narrow ? 1 : PANE_FRACTION_AT_100) * 100}%` }}
           >
+            {partVoices != null && partVoices.length > 0 && (
+              <p className="part-mark">
+                {(partId && scoreParts.find((p) => p.id === partId)?.name) ||
+                  partVoices.map((i) => score.voices[i]?.name).filter(Boolean).join(' + ')}
+              </p>
+            )}
             <div
               ref={scoreRef}
               className={editing ? 'editing-meta' : undefined}
@@ -1917,6 +2436,39 @@ export default function App() {
           <PianoKeys
             active={E.pitchesOf(env, curSel).map((p) => E.midiOf(p.d, p.alter) + score.transpose)}
             onKey={edit.piano}
+          />
+        )}
+        </div>
+        {modulesOpen && (
+          <ModuleRail
+            modules={modules}
+            totalMeasures={totalMeasures}
+            mode={patchMode}
+            onMode={setPatchMode}
+            from={patchFrom}
+            onFrom={setPatchFrom}
+            to={patchTo}
+            onTo={setPatchTo}
+            where={insertWhere}
+            onWhere={setInsertWhere}
+            before={insertBefore}
+            onBefore={setInsertBefore}
+            files={patchFiles}
+            hot={patchHot}
+            importing={importing !== null}
+            onBrowse={() => patchInputRef.current?.click()}
+            onAddFiles={addPatchFiles}
+            onHot={setPatchHot}
+            onMoveFile={movePatchFile}
+            onRemoveFile={(index) => setPatchFiles((cur) => cur.filter((_, j) => j !== index))}
+            onStart={beginPatch}
+            draft={moduleDraft}
+            onDraft={setModuleDraft}
+            onCommitName={commitModuleName}
+            onCancelName={cancelModuleName}
+            onUse={beginModule}
+            onDrop={dropModule}
+            onClose={closePatch}
           />
         )}
       </main>
@@ -1948,7 +2500,7 @@ export default function App() {
               return rows;
             });
             setVoiceMenu(null);
-            setToast(`已複製成「${name}」${editing ? '' : '，按「編輯譜面」就能修改'}`);
+            setToast(`已複製成「${name}」${editing ? '' : '，按「編輯」就能修改'}`);
           }}
           canUp={voiceMenu.voice > 0}
           canDown={voiceMenu.voice < score.voices.length - 1}
@@ -2018,6 +2570,7 @@ export default function App() {
         open={externalOpen}
         onClose={() => setExternalOpen(false)}
         onCreate={(text, message) => {
+          keepModule(text);
           setLib((l) => actions.addScore(l, l.current.projectId, text));
           setToast(message);
         }}
@@ -2348,15 +2901,96 @@ export default function App() {
         }}
       />
 
-      <div className={`modal-root ${routeFile ? 'open' : ''}`} inert={!routeFile}>
-        <div className="modal-backdrop" onClick={() => setRouteFile(null)} />
+
+      <div className={`modal-root ${voiceMap ? 'open' : ''}`} inert={!voiceMap}>
+        <div className="modal-backdrop" onClick={() => voiceMap && keepImported(voiceMap)} />
+        <div className="modal patch-dialog" role="dialog" aria-modal="true" aria-label="聲部對應">
+          <header className="modal-head">
+            <div className="modal-title">
+              <h2>聲部對不上</h2>
+              <span className="modal-sub">{voiceMap ? patchWhere(voiceMap.job) : ''}</span>
+            </div>
+            <button className="icon" onClick={() => voiceMap && keepImported(voiceMap)} aria-label="關閉">
+              ✕
+            </button>
+          </header>
+          <div className="modal-body">
+            <p className="setting-note">{voiceMap?.reason}請選擇每個匯入聲部要接到這份譜的哪一部。</p>
+            <div className="map-list">
+              {voiceMap?.incoming.map((voice, i) => (
+                <label key={`${voice.name}:${i}`} className="map-row">
+                  <span>
+                    {voice.name}
+                    <small>{clefLabel(voice.clef)}</small>
+                  </span>
+                  <select
+                    value={voiceMap.mapping[i]}
+                    aria-label={`${voice.name} 對到哪個聲部`}
+                    onChange={(e) => {
+                      const target = Number(e.target.value);
+                      setVoiceMap((cur) => {
+                        if (!cur) return cur;
+                        const mapping = cur.mapping.slice();
+                        if (target >= 0) {
+                          const other = mapping.indexOf(target);
+                          if (other >= 0 && other !== i) mapping[other] = -1;
+                        }
+                        mapping[i] = target;
+                        return { ...cur, mapping };
+                      });
+                    }}
+                  >
+                    <option value={-1}>不使用</option>
+                    {voiceMap.base.map((part, j) => (
+                      <option key={j} value={j}>
+                        {part.name}（{clefLabel(part.clef)}）
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+            <p className="setting-note">沒對到的聲部維持原樣。小節數不一樣時，會用休止符補齊或截掉，讓各聲部仍然對齊。</p>
+          </div>
+          <footer className="modal-foot">
+            <button type="button" className="ghost" onClick={() => voiceMap && keepImported(voiceMap)}>
+              另存新譜
+            </button>
+            <button type="button" onClick={applyVoiceMap} disabled={!voiceMap?.mapping.some((n) => n >= 0)}>
+              照這個對應修正
+            </button>
+          </footer>
+        </div>
+      </div>
+
+      <div className={`modal-root ${routeFile || routePatch ? 'open' : ''}`} inert={!routeFile && !routePatch}>
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            patchRef.current = null;
+            setRouteFile(null);
+            setRoutePatch(null);
+          }}
+        />
         <div className="modal route-dialog" role="dialog" aria-modal="true" aria-label="選擇辨識方式">
           <header className="modal-head">
             <div className="modal-title">
-              <h2>這張圖要怎麼辨識？</h2>
-              <span className="modal-sub">{routeFile?.name}</span>
+              <h2>{(routePatch?.filter(isScoreImage).length ?? 0) > 1 ? '這些照片要怎麼辨識？' : '這張圖要怎麼辨識？'}</h2>
+              <span className="modal-sub">
+                {routePatch
+                  ? `${routePatch.filter(isScoreImage).length} 張照片`
+                  : routeFile?.name}
+              </span>
             </div>
-            <button className="icon" onClick={() => setRouteFile(null)} aria-label="關閉">
+            <button
+              className="icon"
+              onClick={() => {
+                patchRef.current = null;
+                setRouteFile(null);
+                setRoutePatch(null);
+              }}
+              aria-label="關閉"
+            >
               ✕
             </button>
           </header>
