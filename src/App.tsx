@@ -19,7 +19,7 @@ import {
 } from './components/Icons';
 import { findInstrument, instrumentGroups } from './legato/instruments';
 import { Player, type VoiceMix } from './legato/player';
-import { copyShareUrl, hasSharedScore, LONG_LINK, scoreFromLocation, shareUrl } from './legato/share';
+import { copyShareUrl, hasSharedScore, LONG_LINK, scoreFromLocation, scoreFromShortLink, sharedScoreId, shareUrl } from './legato/share';
 import { keyName, keyOptions, parseKey, transposeTo } from './legato/keys';
 import { DEFAULT_TRANSPOSITION, TRANSPOSITIONS } from './legato/transpositions';
 import {
@@ -495,6 +495,17 @@ export default function App() {
       });
     };
     onHash();
+    // A short link (/s/<id>): fetch the stored score, then go back to the plain address.
+    const id = sharedScoreId();
+    if (id) {
+      window.history.replaceState(null, '', '/' + window.location.search);
+      scoreFromShortLink(id)
+        .then((shared) => {
+          setLib((l) => actions.addScore(l, l.current.projectId, shared));
+          setToast('已把分享的譜加到你的譜庫');
+        })
+        .catch((e: Error) => setToast(e.message));
+    }
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -1813,7 +1824,7 @@ export default function App() {
   const copyShare = async (from = src) => {
     const long = (url: string) =>
       url.length > LONG_LINK
-        ? `，但這份譜比較長（${url.length.toLocaleString()} 字），用 LINE 傳可能會被截斷。建議改用下載的「Legato 檔」傳檔案。`
+        ? `，但短網址服務現在用不了，這條連結很長（${url.length.toLocaleString()} 字），用 LINE 傳可能會被截斷。建議改用下載的「Legato 檔」傳檔案。`
         : '';
     try {
       const url = await copyShareUrl(from);

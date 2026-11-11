@@ -12,6 +12,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",
     "@breezystack/lamejs": "^1.2.7",
+    "@vercel/blob": "^2.9.0",
     "abcjs": "^6.4.4",
     "fflate": "^0.8.2",
     "react": "^19.1.0",

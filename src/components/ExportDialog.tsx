@@ -355,7 +355,9 @@ export function ExportDialog(props: {
                 </button>
               )}
             </div>
-            <p className="setting-note">分享連結裡就是整份譜，對方打開後會加到他的譜庫。</p>
+            <p className="setting-note">
+              對方打開連結，譜就會加到他的譜庫。短的譜直接放在連結裡；長的譜會存一份在 Legato 網站上，換成一條短網址，拿到連結的人都打得開。
+            </p>
           </section>
         </div>
 

@@ -32,3 +32,6 @@ dist-ssr
 # copyrighted scores stay on this machine.
 samples/*
 !samples/歡樂頌.legato.txt
+
+# Scores shared from the local dev server
+.share-store

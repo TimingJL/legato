@@ -1,6 +1,7 @@
-// Encode a score into the URL hash so a link carries the whole piece.
-// New links are deflate-compressed (#z=…, about half the length); plain
-// base64 links (#s=…) from before still open.
+// Share links. A short score travels inside the link itself, in the URL hash
+// (#z=…, deflate-compressed; plain base64 #s=… links from before still open),
+// so it never touches a server. A score too long for that is stored on the
+// site (Vercel Blob, see api/share.ts) and the link is just /s/<id>.
 
 /** Links longer than this may get cut off when pasted into chat apps like LINE. */
 export const LONG_LINK = 4000;
@@ -68,10 +69,56 @@ export async function scoreFromLocation(): Promise<string | null> {
   }
 }
 
-export async function shareUrl(src: string): Promise<string> {
-  const url = new URL(window.location.href);
+const SHORT_PATH = /^\/s\/([A-Za-z0-9_-]{8,24})\/?$/;
+
+/** The id of a short link (/s/<id>) in the address bar, if any. */
+export function sharedScoreId(): string | null {
+  return window.location.pathname.match(SHORT_PATH)?.[1] ?? null;
+}
+
+/** Store the score on the site; returns its short link. */
+async function shortUrl(src: string): Promise<string> {
+  const res = await fetch('/api/share', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ src }),
+  });
+  const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+  if (!res.ok || !body.id) throw new Error(body.error || `分享服務回應 ${res.status}`);
+  return new URL(`/s/${body.id}`, window.location.origin).toString();
+}
+
+/** Fetch the score behind a short link. */
+export async function scoreFromShortLink(id: string): Promise<string> {
+  const res = await fetch(`/api/share?id=${encodeURIComponent(id)}`);
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error || '這個分享連結打不開。');
+  }
+  return res.text();
+}
+
+/** Link to the score with it in the hash. */
+async function hashUrl(src: string): Promise<string> {
+  const url = new URL('/', window.location.origin);
   url.hash = await encodeHash(src);
   return url.toString();
+}
+
+/**
+ * The share link: the score in the link when that stays short enough for chat
+ * apps, otherwise a short link to a stored copy. If the site can't store it
+ * (offline, or the service isn't set up), the long link is still returned.
+ */
+export async function shareUrl(src: string): Promise<string> {
+  const inline = await hashUrl(src);
+  if (inline.length <= LONG_LINK) return inline;
+  try {
+    return await shortUrl(src);
+  } catch (e) {
+    console.warn('[share] short link failed, using the long one:', e);
+    return inline;
+  }
 }
 
 /**

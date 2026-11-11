@@ -6,3 +6,4 @@ node_modules
 dist
 # Hand transcriptions of copyrighted scores stay on this machine (the site doesn't need samples at all).
 samples
+.share-store
