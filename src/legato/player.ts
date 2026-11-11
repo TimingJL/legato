@@ -257,12 +257,18 @@ export class Player {
         }
         return;
       }
+      const sounded = new Set<string>();
       for (const n of notes) {
         if (n.start + n.duration <= this.offsetWhole || n.start >= endWhole - 1e-9) continue;
         const startWhole = Math.max(n.start, this.offsetWhole);
         const stopWhole = Math.min(n.start + n.duration, endWhole);
         const time = this.startedAt + (startWhole - this.offsetWhole) * this.secPerWhole;
         const note = n.pitch + shift;
+        // One attack per key. A duplicated pitch in a chord would retrigger
+        // the same sample and the chord would not sound.
+        const once = `${note}@${n.start.toFixed(6)}`;
+        if (sounded.has(once)) continue;
+        sounded.add(once);
         const loop = this.loopFor(font, note);
         font.start({
           note,

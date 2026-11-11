@@ -11,8 +11,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
       fontconfig fonts-dejavu-core libfreetype6 libasound2t64 libxi6 libxrender1 libxtst6 \
       libgtk-3-0t64 \
-      libheif-examples libheif-plugin-libde265 exiftran poppler-utils \
-      tesseract-ocr-eng tesseract-ocr-chi-tra tesseract-ocr-chi-sim tesseract-ocr-kor \
+      libheif-examples libheif-plugin-libde265 exiftran poppler-utils zip unzip \
+      tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-tra tesseract-ocr-chi-sim tesseract-ocr-kor \
  && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
  && apt-get install -y --no-install-recommends nodejs \
  && curl -fsSL -o /tmp/audiveris.deb \
@@ -36,7 +36,7 @@ RUN mkdir -p /home/omr/.config/AudiverisLtd/audiveris \
  && chown -R omr:omr /home/omr
 
 WORKDIR /app
-COPY server.mjs .
+COPY server.mjs lyrics.mjs ./
 USER omr
 ENV AUDIVERIS=/opt/audiveris/bin/Audiveris OCR_LANGS=eng+chi_tra+chi_sim+kor
 EXPOSE 8080

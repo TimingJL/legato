@@ -10,14 +10,29 @@ const LETTER_SEMI = [0, 2, 4, 5, 7, 9, 11];
 const SHARP_ORDER = ['F', 'C', 'G', 'D', 'A', 'E', 'B'];
 const MAJOR_KEYS = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'];
 const MINOR_KEYS = ['Abm', 'Ebm', 'Bbm', 'Fm', 'Cm', 'Gm', 'Dm', 'Am', 'Em', 'Bm', 'F#m', 'C#m', 'G#m', 'D#m', 'A#m'];
-const DYNAMICS = new Set(['pppp', 'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'ffff', 'sfz']);
-// Others (fp, sf, fz…) are left out: abcjs can't draw them.
 const MEASURES_PER_LINE = 4;
 
 interface Pitch {
   letter: number; // 0..6, C..B
   alter: number;
   octave: number;
+  /** The file printed an accidental here, even when the key or bar already implies it. */
+  print?: boolean;
+}
+
+interface LyricBit {
+  text: string;
+  syllabic: string;
+  extend: boolean;
+}
+
+interface GraceNote {
+  pitch: Pitch;
+  len: string;
+  slash: boolean;
+  deco: string;
+  slurStart: number;
+  slurStop: number;
 }
 
 interface Event {
@@ -26,8 +41,13 @@ interface Event {
   written?: number; // length as written inside a tuplet (defaults to dur)
   tieStart: boolean;
   tieStop: boolean;
+  /** How many slurs begin and end on this note (ABC `(` and `)`). */
+  slurStart: number;
+  slurStop: number;
   prefix: string; // decorations, tuplet markers, inline fields
-  lyric?: { text: string; syllabic: string; extend: boolean };
+  graces: GraceNote[];
+  /** Verse 1 at index 0. A missing verse is an empty slot. */
+  lyricVerses: LyricBit[];
 }
 
 interface VoiceKey {
@@ -118,7 +138,7 @@ function transposePitch(p: Pitch, t: Transpose): Pitch {
   const octave = p.octave + Math.floor(steps / 7);
   const target = midi(p) + t.chromatic;
   const natural = (octave + 1) * 12 + LETTER_SEMI[letter];
-  return { letter, octave, alter: target - natural };
+  return { letter, octave, alter: target - natural, print: p.print };
 }
 
 function abcPitch(p: Pitch): string {
@@ -264,9 +284,12 @@ function mergeVoiceEvents(lists: Event[][]): Event[] {
     const pitches: Pitch[] = [];
     const seen = new Set<number>();
     let prefix = '';
-    let lyric: Event['lyric'];
+    let lyricVerses: LyricBit[] = [];
+    let graces: GraceNote[] = [];
     let tieStart = false;
     let tieStop = false;
+    let slurStart = 0;
+    let slurStop = 0;
     let written: number | undefined;
     let writers = 0;
     let sounding = false;
@@ -285,11 +308,14 @@ function mergeVoiceEvents(lists: Event[][]): Event[] {
       if (!startsHere) tieStop = true;
       else {
         if (seg.e.prefix && !prefix) prefix = seg.e.prefix;
-        if (seg.e.lyric && !lyric) lyric = seg.e.lyric;
+        if (seg.e.lyricVerses.length && !lyricVerses.length) lyricVerses = seg.e.lyricVerses;
+        if (seg.e.graces.length) graces = seg.e.graces;
         if (seg.e.tieStop) tieStop = true;
+        slurStart += seg.e.slurStart;
       }
       if (!endsHere) tieStart = true;
       else if (seg.e.tieStart) tieStart = true;
+      if (endsHere) slurStop += seg.e.slurStop;
       if (startsHere && endsHere && seg.e.written !== undefined) {
         written = seg.e.written;
         writers++;
@@ -302,25 +328,265 @@ function mergeVoiceEvents(lists: Event[][]): Event[] {
       written: writers === 1 ? written : undefined,
       tieStart: sounding && tieStart,
       tieStop: sounding && tieStop,
+      slurStart: sounding ? slurStart : 0,
+      slurStop: sounding ? slurStop : 0,
       prefix: sounding ? prefix : '',
-      lyric: sounding ? lyric : undefined,
+      graces: sounding ? graces : [],
+      lyricVerses: sounding ? lyricVerses : [],
     });
   }
   const merged: Event[] = [];
   for (const e of out) {
     const prev = merged[merged.length - 1];
-    const bothRests = prev && !prev.pitches.length && !e.pitches.length && !e.prefix && !e.lyric;
+    const bothRests = prev && !prev.pitches.length && !e.pitches.length && !e.prefix && !e.lyricVerses.length;
     const same =
       prev &&
       prev.pitches.length === e.pitches.length &&
       prev.pitches.every((p, n) => p.letter === e.pitches[n].letter && midi(p) === midi(e.pitches[n]));
-    if (prev && (bothRests || (prev.tieStart && e.tieStop && same && !e.prefix && !e.lyric))) {
+    if (prev && (bothRests || (prev.tieStart && e.tieStop && same && !e.prefix && !e.lyricVerses.length))) {
       prev.dur += e.dur;
       prev.tieStart = e.tieStart;
+      prev.slurStop += e.slurStop;
+      if (e.prefix) prev.prefix += e.prefix;
+      if (!prev.lyricVerses.length) prev.lyricVerses = e.lyricVerses;
       prev.written = undefined;
     } else merged.push({ ...e, pitches: [...e.pitches] });
   }
   return merged;
+}
+
+/**
+ * Slurs are numbered and can cross a bar line. `(` opens one, `)` closes it.
+ * A slur reprinted at a system break is a stop and a start of the same number
+ * on one note: it is still one slur, so it stays open.
+ */
+function slurChange(openByVoice: Map<string, Set<string>>, voice: string, notations: Element | null): { start: number; stop: number } {
+  const open = openByVoice.get(voice) ?? new Set<string>();
+  openByVoice.set(voice, open);
+  if (!notations) return { start: 0, stop: 0 };
+  const starting = new Set<string>();
+  const stopping = new Set<string>();
+  for (const s of children(notations, 'slur')) {
+    const num = s.getAttribute('number') || '1';
+    const type = s.getAttribute('type');
+    if (type === 'start') starting.add(num);
+    else if (type === 'stop') stopping.add(num);
+    else if (type === 'continue' && !open.has(num)) starting.add(num);
+  }
+  let start = 0;
+  let stop = 0;
+  for (const num of stopping) {
+    if (starting.has(num)) {
+      starting.delete(num);
+      if (!open.has(num)) {
+        open.add(num);
+        start++;
+      }
+      continue;
+    }
+    if (open.delete(num)) stop++;
+  }
+  for (const num of starting) {
+    if (open.has(num)) continue;
+    open.add(num);
+    start++;
+  }
+  return { start, stop };
+}
+
+/** Text above a note, for a mark the music font has no symbol for. */
+function anno(raw: string): string {
+  const t = raw.replace(/\s+/g, ' ').trim().replace(/"/g, "'");
+  return t ? `"^${t}"` : '';
+}
+
+const DRAWN_DYNAMICS = new Set(['pppp', 'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'ffff', 'sfz']);
+
+function dynToken(name: string): string {
+  const n = name.toLowerCase();
+  return DRAWN_DYNAMICS.has(n) ? `!${n}!` : anno(n);
+}
+
+function dynamicsMarks(dyn: Element): string {
+  let s = '';
+  for (const c of Array.from(dyn.children)) {
+    s += c.localName === 'other-dynamics' ? anno(c.textContent ?? '') : dynToken(c.localName);
+  }
+  return s;
+}
+
+/** D.C., D.S., Fine, segno and coda, written however the page spells them. */
+function navigationDeco(raw: string): string | null {
+  const n = raw.toLowerCase().replace(/\./g, '').replace(/\s+/g, '');
+  if (n === 'dc' || n === 'dacapo') return '!D.C.!';
+  if (n === 'dcalfine' || n === 'dacapoalfine') return '!D.C.alfine!';
+  if (n === 'dcalcoda' || n === 'dacapoalcoda') return '!D.C.alcoda!';
+  if (n === 'ds' || n === 'dalsegno') return '!D.S.!';
+  if (n === 'dsalfine' || n === 'dalsegnoalfine') return '!D.S.alfine!';
+  if (n === 'dsalcoda' || n === 'dalsegnoalcoda') return '!D.S.alcoda!';
+  if (n === 'fine') return '!fine!';
+  if (n === 'segno' || n === 'tosegno') return '!segno!';
+  if (n === 'coda' || n === 'tocoda') return '!coda!';
+  return null;
+}
+
+/**
+ * A direction word. A syllable already sitting in the lyric line is not written
+ * again above the note. Everything else stays.
+ */
+function wordMark(raw: string, lyricWords: Set<string>, title: string, partName: string): string {
+  const s = raw.replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  const nav = navigationDeco(s);
+  if (nav) return nav;
+  if (/^\d+$/.test(s)) return '';
+  if (title && s.toLowerCase() === title.toLowerCase()) return '';
+  if (partName && s.toLowerCase() === partName.toLowerCase()) return '';
+  if (lyricWords.has(s)) return '';
+  const dyn = s.toLowerCase().replace(/\s+/g, '');
+  if (DRAWN_DYNAMICS.has(dyn)) return `!${dyn}!`;
+  return anno(s);
+}
+
+const ARTIC: Record<string, string> = {
+  accent: '!accent!',
+  'strong-accent': '!marcato!',
+  staccato: '.',
+  tenuto: '!tenuto!',
+  'detached-legato': '!tenuto!.',
+  staccatissimo: '!wedge!',
+  spiccato: '!wedge!',
+  'breath-mark': '!breath!',
+  caesura: anno('//'),
+  stress: '!accent!',
+  unstress: anno('unstress'),
+  'soft-accent': '!tenuto!',
+  scoop: '!slide!',
+  plop: anno('plop'),
+  doit: anno('doit'),
+  falloff: anno('falloff'),
+};
+
+function ornamentMarks(orn: Element): string {
+  let s = '';
+  for (const c of Array.from(orn.children)) {
+    const n = c.localName;
+    if (n === 'trill-mark' || n === 'shake') s += '!trill!';
+    else if (n === 'mordent') s += '!mordent!';
+    else if (n === 'inverted-mordent') s += '!uppermordent!';
+    else if (n === 'turn' || n === 'delayed-turn' || n === 'vertical-turn') s += '!turn!';
+    else if (n === 'inverted-turn') s += '!invertedturn!';
+    else if (n === 'schleifer') s += '!slide!';
+    else if (n === 'wavy-line') s += c.getAttribute('type') === 'stop' ? '!trill)!' : '!trill(!';
+    else if (n === 'tremolo') {
+      const marks = Math.max(1, Math.min(4, Number(c.textContent) || 1));
+      s += `!${'/'.repeat(marks)}!`;
+    } else if (n === 'other-ornament') s += anno(c.textContent || 'ornament');
+    else s += anno(n);
+  }
+  return s;
+}
+
+function technicalMarks(tech: Element): string {
+  let s = '';
+  for (const c of Array.from(tech.children)) {
+    const n = c.localName;
+    const body = (c.textContent || '').trim();
+    if (n === 'up-bow') s += '!upbow!';
+    else if (n === 'down-bow') s += '!downbow!';
+    else if (n === 'harmonic') s += '!style=harmonic!';
+    else if (n === 'open-string') s += '!open!';
+    else if (n === 'stopped') s += '!+!';
+    else if (n === 'snap-pizzicato') s += '!snap!';
+    else if (n === 'thumb-position') s += '!thumb!';
+    else if ((n === 'fingering' || n === 'pluck') && /^[0-5]$/.test(body)) s += `!${body}!`;
+    else if (n === 'fret' && body) s += anno(`fret ${body}`);
+    else if (n === 'string' && body) s += anno(`str ${body}`);
+    else s += anno(body || n);
+  }
+  return s;
+}
+
+/** Every notation on a note, other than ties, slurs and tuplets. */
+function notationMarks(el: Element, notations: Element | null): string {
+  let s = '';
+  const head = text(el, 'notehead');
+  if (head === 'x' || head === 'cross' || head === 'circle-x') s += '!style=x!';
+  else if (head === 'diamond') s += '!style=harmonic!';
+  else if (head === 'triangle') s += '!style=triangle!';
+  else if (head === 'slash') s += '!style=rhythm!';
+  else if (head && head !== 'normal' && head !== 'none') s += anno(head);
+  if (child(el, 'accidental')?.getAttribute('parentheses') === 'yes') s += '!courtesy!';
+  if (!notations) return s;
+  const art = child(notations, 'articulations');
+  if (art) for (const c of Array.from(art.children)) s += ARTIC[c.localName] ?? anno(c.textContent || c.localName);
+  const orn = child(notations, 'ornaments');
+  if (orn) s += ornamentMarks(orn);
+  const tech = child(notations, 'technical');
+  if (tech) s += technicalMarks(tech);
+  const dyn = child(notations, 'dynamics');
+  if (dyn) s += dynamicsMarks(dyn);
+  for (const f of children(notations, 'fermata')) s += f.getAttribute('type') === 'inverted' ? '!invertedfermata!' : '!fermata!';
+  if (child(notations, 'arpeggiate')) s += '!arpeggio!';
+  if (child(notations, 'non-arpeggiate')) s += anno('non arp.');
+  for (const g of [...children(notations, 'glissando'), ...children(notations, 'slide')]) {
+    s += g.getAttribute('type') === 'stop' ? '!glissando)!' : '!glissando(!';
+  }
+  if (child(notations, 'accidental-mark')) s += '!editorial!';
+  return s;
+}
+
+function lyricVersesOf(el: Element): LyricBit[] {
+  const byNum = new Map<number, LyricBit>();
+  for (const l of children(el, 'lyric')) {
+    const n = Number(l.getAttribute('number') ?? '1') || 1;
+    byNum.set(n, {
+      text: text(l, 'text'),
+      syllabic: text(l, 'syllabic') || 'single',
+      extend: !!child(l, 'extend'),
+    });
+  }
+  if (!byNum.size) return [];
+  const max = Math.max(...byNum.keys());
+  const out: LyricBit[] = [];
+  for (let i = 1; i <= max; i++) out.push(byNum.get(i) ?? { text: '', syllabic: 'single', extend: false });
+  return out;
+}
+
+function graceLen(typeName: string): string {
+  if (typeName === '16th') return '/';
+  if (typeName === '32nd') return '//';
+  if (typeName === '64th') return '///';
+  return '';
+}
+
+function soundMarks(el: Element): string {
+  let s = '';
+  if (el.getAttribute('dacapo') === 'yes') s += '!D.C.!';
+  if (el.getAttribute('fine') === 'yes') s += '!fine!';
+  if (el.getAttribute('segno')) s += '!segno!';
+  if (el.getAttribute('dalsegno')) s += '!D.S.!';
+  if (el.getAttribute('tocoda') || el.getAttribute('coda')) s += '!coda!';
+  return s;
+}
+
+const BEAT_QUARTERS: Record<string, number> = {
+  long: 16, breve: 8, whole: 4, half: 2, quarter: 1, eighth: 0.5, '16th': 0.25, '32nd': 0.125,
+};
+
+/** A metronome mark → quarter notes per minute. */
+function metronomeBpm(el: Element): number | null {
+  const unit = text(el, 'beat-unit');
+  const per = Number(text(el, 'per-minute'));
+  const q = BEAT_QUARTERS[unit];
+  if (!q || !Number.isFinite(per) || per <= 0) return null;
+  const dots = children(el, 'beat-unit-dot').length;
+  const beat = q * (dots >= 2 ? 1.75 : dots === 1 ? 1.5 : 1);
+  return Math.round(per * beat);
+}
+
+function emptyEvent(dur: number): Event {
+  return { pitches: [], dur, tieStart: false, tieStop: false, slurStart: 0, slurStop: 0, prefix: '', graces: [], lyricVerses: [] };
 }
 
 /** Split rests no single rest symbol can show (two and a half beats, say) into ones that can. */
@@ -337,7 +603,19 @@ function splitRests(list: Event[]) {
       }
     }
     if (left > 1e-6) continue; // not a whole number of 64ths: leave it
-    list.splice(i, 1, ...parts.map((dur, j) => ({ ...e, dur, prefix: j === 0 ? e.prefix : '' })));
+    list.splice(
+      i,
+      1,
+      ...parts.map((dur, j) => ({
+        ...e,
+        dur,
+        prefix: j === 0 ? e.prefix : '',
+        slurStart: j === 0 ? e.slurStart : 0,
+        slurStop: j === parts.length - 1 ? e.slurStop : 0,
+        graces: j === 0 ? e.graces : [],
+        lyricVerses: j === 0 ? e.lyricVerses : [],
+      })),
+    );
     i += parts.length - 1;
   }
 }
@@ -367,7 +645,7 @@ interface VoiceOut {
   instrument: string;
   transposition: string;
   measures: string[];
-  lyrics: string[][]; // per measure, syllable tokens
+  lyrics: string[][][]; // measure → verse → syllable tokens
   hasLyrics: boolean;
 }
 
@@ -512,8 +790,37 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
     let fifths = 0;
     let transpose: Transpose = { diatonic: 0, chromatic: 0 };
     let meterLen = 4; // quarters per measure
-    const lastTied = new Map<string, boolean>();
-    const pendingDyn = new Map<string, string>(); // staff → !dyn!
+    const lastTied = new Map<string, boolean[]>();
+    const openSlurs = new Map<string, Set<string>>();
+    const pendingMark = new Map<string, string>(); // staff → marks waiting for the next note
+    const pendingGraces = new Map<string, GraceNote[]>();
+    const openWedge = new Map<string, 'crescendo' | 'diminuendo'>();
+    let lastTempo = headerTempo;
+    let carryLeft = ''; // an ending that the file put on the previous bar line
+    const lyricWords = new Set<string>();
+    for (const m of measures) {
+      for (const e of Array.from(m.getElementsByTagName('*'))) {
+        if (e.localName === 'text' && e.parentElement?.localName === 'lyric') {
+          const t = e.textContent?.trim();
+          if (t) lyricWords.add(t);
+        }
+      }
+    }
+    const addMark = (staff: string, mark: string) => {
+      if (mark) pendingMark.set(staff, (pendingMark.get(staff) ?? '') + mark);
+    };
+    const noteTempo = (staff: string, q: number) => {
+      const bpm = Math.round(q);
+      if (!Number.isFinite(bpm) || bpm <= 0) return;
+      if (headerTempo === null) {
+        headerTempo = bpm;
+        lastTempo = bpm;
+        return;
+      }
+      if (bpm === lastTempo) return;
+      lastTempo = bpm;
+      addMark(staff, `[Q:1/4=${bpm}]`);
+    };
     // Each staff's clef so far: a later change is written where it happens.
     const curClef = new Map(clefs);
 
@@ -521,7 +828,8 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
       const events = new Map<string, Event[]>(keys.map((k) => [k, []]));
       const inline: string[] = []; // inline fields for all voices in this measure
       const staffInline = new Map<string, string[]>(); // clef changes, per staff
-      let leftBar = '';
+      let leftBar = carryLeft;
+      carryLeft = '';
       let rightBar = '|';
 
       for (const el of Array.from(m.children)) {
@@ -566,24 +874,61 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
           }
           case 'direction': {
             const staff = text(el, 'staff') || '1';
-            const dyn = el.querySelector('direction-type > dynamics');
-            const mark = dyn ? Array.from(dyn.children).map((c) => c.localName).find((n) => DYNAMICS.has(n)) : undefined;
-            if (mark) pendingDyn.set(staff, `!${mark}!`);
-            const words = el.querySelector('direction-type > words')?.textContent?.trim();
-            if (words && /rit|rall|accel|a tempo|dim|cresc/i.test(words)) {
-              pendingDyn.set(staff, (pendingDyn.get(staff) ?? '') + `"^${words.replace(/"/g, "'")}"`);
+            const dirType = child(el, 'direction-type');
+            let mark = '';
+            if (dirType) {
+              for (const c of Array.from(dirType.children)) {
+                const kind = c.localName;
+                if (kind === 'dynamics') mark += dynamicsMarks(c);
+                else if (kind === 'wedge') {
+                  const id = `${staff}|${c.getAttribute('number') || '1'}`;
+                  const type = c.getAttribute('type');
+                  if (type === 'crescendo' || type === 'diminuendo') {
+                    openWedge.set(id, type);
+                    mark += `!${type}(!`;
+                  } else if (type === 'stop') {
+                    mark += `!${openWedge.get(id) ?? 'crescendo'})!`;
+                    openWedge.delete(id);
+                  }
+                } else if (kind === 'octave-shift') {
+                  const size = c.getAttribute('size') || '8';
+                  const type = c.getAttribute('type');
+                  if (type === 'stop') mark += anno('loco');
+                  else if (type === 'down') mark += anno(size === '15' ? '15mb' : '8vb');
+                  else mark += anno(size === '15' ? '15ma' : '8va');
+                } else if (kind === 'words') mark += wordMark(c.textContent ?? '', lyricWords, title, partName);
+                else if (kind === 'rehearsal') mark += anno((c.textContent ?? '').trim());
+                else if (kind === 'segno') mark += '!segno!';
+                else if (kind === 'coda') mark += '!coda!';
+                else if (kind === 'pedal') {
+                  const type = c.getAttribute('type') || 'start';
+                  if (type === 'stop' || type === 'discontinue') mark += anno('*');
+                  else if (type === 'sostenuto') mark += anno('Sost.');
+                  else mark += anno('Ped.');
+                } else if (kind === 'metronome') {
+                  const bpm = metronomeBpm(c);
+                  if (bpm) noteTempo(staff, bpm);
+                } else if (kind === 'dashes' || kind === 'bracket') {
+                  // The line that continues a word or an octave mark already kept.
+                } else mark += anno((c.textContent ?? '').trim() || kind);
+              }
             }
-            const tempo = child(el, 'sound')?.getAttribute('tempo');
-            if (tempo && headerTempo === null) headerTempo = Math.round(Number(tempo));
+            addMark(staff, mark);
+            const sound = child(el, 'sound');
+            if (sound) {
+              addMark(staff, soundMarks(sound));
+              const tempo = sound.getAttribute('tempo');
+              if (tempo) noteTempo(staff, Number(tempo));
+            }
             break;
           }
           case 'sound': {
+            addMark('1', soundMarks(el));
             const tempo = el.getAttribute('tempo');
-            if (tempo && headerTempo === null) headerTempo = Math.round(Number(tempo));
+            if (tempo) noteTempo('1', Number(tempo));
             break;
           }
           case 'note': {
-            if (child(el, 'grace') || child(el, 'cue')) break;
             const staff = text(el, 'staff') || '1';
             const k = `${staff}|${text(el, 'voice') || '1'}`;
             const list = events.get(k);
@@ -596,6 +941,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
                 letter: LETTERS.indexOf(text(pitchEl, 'step')),
                 alter: Math.round(num(pitchEl, 'alter')),
                 octave: num(pitchEl, 'octave', 4),
+                print: !!child(el, 'accidental'),
               };
               if (transpose.chromatic) pitch = transposePitch(pitch, { diatonic: transpose.diatonic, chromatic: transpose.chromatic });
               if (mi < (octaveFixUntil.get(staff) ?? -1)) pitch.octave -= 1;
@@ -603,30 +949,49 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
             const ties = children(el, 'tie').map((t) => t.getAttribute('type'));
             const notations = child(el, 'notations');
             const tied = children(notations ?? el, 'tied').map((t) => t.getAttribute('type'));
-            const tieStart = ties.includes('start') || tied.includes('start');
-            const tieStop = ties.includes('stop') || tied.includes('stop');
-
-            if (child(el, 'chord') && list.length && pitch) {
-              const prev = list[list.length - 1];
-              prev.pitches.push(pitch);
-              prev.tieStart ||= tieStart;
+            const tieContinue = ties.includes('continue') || tied.includes('continue');
+            const tieStart = ties.includes('start') || tied.includes('start') || tieContinue;
+            const tieStop = ties.includes('stop') || tied.includes('stop') || tieContinue;
+            const slur = slurChange(openSlurs, k, notations);
+            const deco = notationMarks(el, notations);
+            const small = child(el, 'grace') || child(el, 'cue');
+            if (small) {
+              if (pitch) {
+                const bag = pendingGraces.get(k) ?? [];
+                bag.push({
+                  pitch,
+                  len: graceLen(text(el, 'type')),
+                  slash: child(el, 'grace')?.getAttribute('slash') === 'yes',
+                  deco,
+                  slurStart: slur.start,
+                  slurStop: slur.stop,
+                });
+                pendingGraces.set(k, bag);
+              }
               break;
             }
 
-            let prefix = '';
-            const dyn = pendingDyn.get(staff);
-            if (dyn) {
-              prefix += dyn;
-              pendingDyn.delete(staff);
+            if (child(el, 'chord') && list.length && pitch) {
+              const prev = list[list.length - 1];
+              // The same pitch twice is one note. A second copy draws two
+              // noteheads on one line and the sampler strikes that key twice.
+              if (!prev.pitches.some((q) => midi(q) === midi(pitch))) prev.pitches.push(pitch);
+              prev.prefix += deco;
+              prev.tieStart ||= tieStart;
+              prev.tieStop ||= tieStop;
+              prev.slurStart += slur.start;
+              prev.slurStop += slur.stop;
+              if (!prev.lyricVerses.length) prev.lyricVerses = lyricVersesOf(el);
+              break;
             }
+
+            let prefix = (pendingMark.get(staff) ?? '') + deco;
+            pendingMark.set(staff, '');
             const tm = child(el, 'time-modification');
             const tupletStart = notations && children(notations, 'tuplet').some((t) => t.getAttribute('type') === 'start');
-            if (tm && tupletStart) {
-              prefix += `(${num(tm, 'actual-notes', 3)}`;
-            }
+            if (tm && tupletStart) prefix += `(${num(tm, 'actual-notes', 3)}`;
             const written = tm ? (quarters * num(tm, 'actual-notes', 3)) / num(tm, 'normal-notes', 2) : undefined;
 
-            const lyricEl = children(el, 'lyric').find((l) => (l.getAttribute('number') ?? '1') === '1') ?? children(el, 'lyric')[0];
             const isRest = !!child(el, 'rest');
             const measureRest = isRest && child(el, 'rest')?.getAttribute('measure') === 'yes';
             list.push({
@@ -635,20 +1000,18 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
               written: measureRest ? undefined : written,
               tieStart,
               tieStop,
+              slurStart: slur.start,
+              slurStop: slur.stop,
               prefix,
-              lyric: lyricEl
-                ? {
-                    text: text(lyricEl, 'text'),
-                    syllabic: text(lyricEl, 'syllabic') || 'single',
-                    extend: !!child(lyricEl, 'extend'),
-                  }
-                : undefined,
+              graces: pendingGraces.get(k) ?? [],
+              lyricVerses: lyricVersesOf(el),
             });
+            pendingGraces.set(k, []);
             break;
           }
           case 'forward': {
             const k = `${text(el, 'staff') || '1'}|${text(el, 'voice') || '1'}`;
-            events.get(k)?.push({ pitches: [], dur: num(el, 'duration') / divisions, tieStart: false, tieStop: false, prefix: '' });
+            events.get(k)?.push(emptyEvent(num(el, 'duration') / divisions));
             break;
           }
           case 'barline': {
@@ -656,13 +1019,20 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
             const dir = child(el, 'repeat')?.getAttribute('direction');
             const style = text(el, 'bar-style');
             const ending = child(el, 'ending');
+            if (child(el, 'segno')) addMark('1', '!segno!');
+            if (child(el, 'coda')) addMark('1', '!coda!');
             if (loc === 'left') {
               if (dir === 'forward') leftBar = '|:';
+              else if (style === 'heavy-light') leftBar = '[|';
+              else if (style === 'heavy-heavy') leftBar = '||';
               if (ending?.getAttribute('type') === 'start') leftBar += `[${ending.getAttribute('number') ?? '1'} `;
             } else {
               if (dir === 'backward') rightBar = ':|';
-              else if (style === 'light-heavy') rightBar = '|]';
-              else if (style === 'light-light') rightBar = '||';
+              else if (style === 'light-heavy' || style === 'heavy') rightBar = '|]';
+              else if (style === 'light-light' || style === 'heavy-heavy') rightBar = '||';
+              else if (style === 'dotted') rightBar = '.|';
+              else if (style === 'heavy-light') rightBar = '[|';
+              if (ending?.getAttribute('type') === 'start') carryLeft += `[${ending.getAttribute('number') ?? '1'} `;
             }
             break;
           }
@@ -690,8 +1060,20 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
           for (const e of events.get(k)!) {
             const at = starts.get(Math.round(t * 960));
             if (e.pitches.length && at && Math.abs(at.dur - e.dur) < 1e-6) {
-              if (!at.pitches.length) Object.assign(at, { ...e, lyric: at.lyric });
-              else at.pitches.push(...e.pitches.filter((p) => !at.pitches.some((q) => midi(q) === midi(p))));
+              if (!at.pitches.length) {
+                const kept = at.lyricVerses;
+                Object.assign(at, e);
+                if (!at.lyricVerses.length) at.lyricVerses = kept;
+              } else {
+                at.pitches.push(...e.pitches.filter((p) => !at.pitches.some((q) => midi(q) === midi(p))));
+                at.prefix += e.prefix;
+                at.graces.push(...e.graces);
+                at.slurStart += e.slurStart;
+                at.slurStop += e.slurStop;
+                at.tieStart ||= e.tieStart;
+                at.tieStop ||= e.tieStop;
+                if (!at.lyricVerses.length) at.lyricVerses = e.lyricVerses;
+              }
             }
             t += e.dur;
           }
@@ -725,44 +1107,83 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
           filled += e.dur;
         }
         filled = list.reduce((s, e) => s + e.dur, 0);
-        if (target - filled > 1e-6) list.push({ pitches: [], dur: target - filled, tieStart: false, tieStop: false, prefix: '' });
+        if (target - filled > 1e-6) list.push(emptyEvent(target - filled));
         splitRests(list);
 
-        // Accidentals: write one only when the pitch differs from what ABC would assume.
+        // A mark that arrived after the last note still belongs to this measure.
+        const staffMark = pendingMark.get(out.key.staff);
+        if (staffMark && list.length) {
+          list[list.length - 1].prefix += staffMark;
+          pendingMark.set(out.key.staff, '');
+        }
+
         const keyMap = keyAlters(fifths);
         const state = new Map<string, number>();
+        const spell = (p: Pitch) => {
+          const id = `${p.letter}:${p.octave}`;
+          const expected = state.get(id) ?? keyMap.get(LETTERS[p.letter]) ?? 0;
+          state.set(id, p.alter);
+          return (p.print || p.alter !== expected ? accidentalMark(p.alter) : '') + abcPitch(p);
+        };
+        const graceText = (graces: GraceNote[]) => {
+          if (!graces.length) return '';
+          const body = graces
+            .map((g) => `${'('.repeat(g.slurStart)}${g.deco}${spell(g.pitch)}${g.len}${')'.repeat(g.slurStop)}`)
+            .join('');
+          return `{${graces[0].slash ? '/' : ''}${body}}`;
+        };
         const tokens: string[] = [];
-        const syllables: string[] = [];
+        const verseCount = Math.max(0, ...list.map((e) => e.lyricVerses.length));
+        const columns: string[][] = Array.from({ length: verseCount }, () => []);
+        const held = lastTied.get(k) ?? [];
         for (const e of list) {
           const len = lengthSuffix(e.written ?? e.dur);
+          const slurOpen = '('.repeat(e.slurStart);
+          const slurClose = ')'.repeat(e.slurStop);
+          const grace = graceText(e.graces);
           if (e.pitches.length === 0) {
-            tokens.push(`${e.prefix}z${len}`);
+            tokens.push(`${grace}${slurOpen}${e.prefix}z${len}${slurClose}`);
             continue;
           }
-          const notes = e.pitches.map((p) => {
-            const id = `${p.letter}:${p.octave}`;
-            const expected = state.get(id) ?? keyMap.get(LETTERS[p.letter]) ?? 0;
-            state.set(id, p.alter);
-            return (p.alter !== expected ? accidentalMark(p.alter) : '') + abcPitch(p);
-          });
+          const heard = new Set<number>();
+          const notes = e.pitches
+            .filter((p) => {
+              const m = midi(p);
+              if (heard.has(m)) return false;
+              heard.add(m);
+              return true;
+            })
+            .map(spell);
           const body = notes.length > 1 ? `[${notes.join('')}]` : notes[0];
-          tokens.push(`${e.prefix}${body}${len}${e.tieStart ? '-' : ''}`);
+          tokens.push(`${grace}${slurOpen}${e.prefix}${body}${len}${e.tieStart ? '-' : ''}${slurClose}`);
 
-          // One lyric slot per sounding note (abcjs counts tied notes too).
-          const prevHeld = lastTied.get(k) ?? false;
-          if (e.lyric?.text) {
-            const t = e.lyric.text.replace(/\s+/g, '~');
-            syllables.push(e.lyric.syllabic === 'begin' || e.lyric.syllabic === 'middle' ? `${t}-` : t);
-            out.hasLyrics = true;
-            lastTied.set(k, e.lyric.extend || e.tieStart);
-          } else {
-            syllables.push(prevHeld || e.tieStop ? '_' : '*');
-            lastTied.set(k, prevHeld && (e.tieStart || e.tieStop));
+          // One lyric slot per sounding note, one line per verse.
+          for (let v = 0; v < verseCount; v++) {
+            const bit = e.lyricVerses[v];
+            const prevHeld = held[v] ?? false;
+            let token: string;
+            if (bit?.text) {
+              const t = bit.text.replace(/\s+/g, '~');
+              token = bit.syllabic === 'begin' || bit.syllabic === 'middle' ? `${t}-` : t;
+              held[v] = bit.extend || e.tieStart;
+            } else if (bit?.extend) {
+              token = '_';
+              held[v] = true;
+            } else {
+              token = prevHeld || e.tieStop ? '_' : '*';
+              held[v] = prevHeld && (e.tieStart || e.tieStop);
+            }
+            columns[v].push(token);
+            if (token !== '*' && token !== '_') out.hasLyrics = true;
           }
         }
+        const tailGrace = graceText(pendingGraces.get(k) ?? []);
+        pendingGraces.set(k, []);
+        if (tailGrace) tokens.push(tailGrace);
+        lastTied.set(k, held);
         const fields = inline.join('') + (staffInline.get(out.key.staff)?.join('') ?? '');
         out.measures.push(`${leftBar}${fields}${tokens.join(' ')} ${rightBar}`);
-        out.lyrics.push(syllables);
+        out.lyrics.push(columns);
       });
     });
 
@@ -804,10 +1225,14 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
       // An ending ("[1") sits right on the bar line before it: "|[1", not "| [1".
       out.push(v.measures.slice(i, i + MEASURES_PER_LINE).join(' ').replace(/\s+/g, ' ').replace(/([|:\]]) \[(\d)/g, '$1[$2').trim());
       if (v.hasLyrics) {
-        const syl = v.lyrics.slice(i, i + MEASURES_PER_LINE).flat();
-        // Drop trailing placeholders; keep the line only if it has words.
-        while (syl.length && (syl[syl.length - 1] === '*' || syl[syl.length - 1] === '_')) syl.pop();
-        if (syl.some((s) => s !== '*' && s !== '_')) out.push(`> ${syl.join(' ')}`);
+        const chunk = v.lyrics.slice(i, i + MEASURES_PER_LINE);
+        const verseCount = Math.max(0, ...chunk.map((verses) => verses.length));
+        for (let vno = 0; vno < verseCount; vno++) {
+          const syl = chunk.flatMap((verses) => verses[vno] ?? []);
+          // Drop trailing placeholders; keep the line only if it has words.
+          while (syl.length && (syl[syl.length - 1] === '*' || syl[syl.length - 1] === '_')) syl.pop();
+          if (syl.some((s) => s !== '*' && s !== '_')) out.push(`> ${syl.join(' ')}`);
+        }
       }
     }
   }

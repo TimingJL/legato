@@ -58,7 +58,7 @@ import {
   voiceIndexes,
   type PartScore,
 } from './legato/parts';
-import { drawOverlay } from './legato/overlay';
+import { centerLyrics, drawOverlay } from './legato/overlay';
 import { applyTheme, effectiveTheme, loadTheme, systemPrefersDark, type ThemeChoice } from './legato/theme';
 import { LibraryDrawer } from './components/LibraryDrawer';
 import { EditToolbar, DURATIONS } from './components/EditToolbar';
@@ -73,6 +73,10 @@ const MIN_BPM = 20;
 function storedNum(key: string, fallback: number, min: number, max: number): number {
   const n = Number(localStorage.getItem(key));
   return Number.isFinite(n) && n >= min && n <= max ? Math.round(n) : fallback;
+}
+function storedChoice<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  const value = localStorage.getItem(key);
+  return (allowed as readonly string[]).includes(value ?? '') ? (value as T) : fallback;
 }
 const MAX_BPM = 300;
 
@@ -380,11 +384,15 @@ export default function App() {
   srcRef.current = src;
   const patchRef = useRef<PatchJob | null>(null);
   const patchInputRef = useRef<HTMLInputElement>(null);
-  const [patchMode, setPatchMode] = useState<'replace' | 'insert'>('replace');
+  const [patchMode, setPatchMode] = useState<'replace' | 'insert'>(() => storedChoice('legato:patchMode', ['replace', 'insert'], 'replace'));
   const [patchFrom, setPatchFrom] = useState('');
   const [patchTo, setPatchTo] = useState('');
-  const [insertWhere, setInsertWhere] = useState<'start' | 'before' | 'end'>('start');
+  const [insertWhere, setInsertWhere] = useState<'start' | 'before' | 'end'>(() =>
+    storedChoice('legato:insertWhere', ['start', 'before', 'end'], 'start'),
+  );
   const [insertBefore, setInsertBefore] = useState('');
+  useEffect(() => localStorage.setItem('legato:patchMode', patchMode), [patchMode]);
+  useEffect(() => localStorage.setItem('legato:insertWhere', insertWhere), [insertWhere]);
   const [patchHot, setPatchHot] = useState(false);
   const [patchFiles, setPatchFiles] = useState<File[]>([]);
   const [modules, setModules] = useState<ScoreModule[]>(loadModules);
@@ -633,6 +641,8 @@ export default function App() {
     root.querySelectorAll('[selectable][tabindex]').forEach((x) => x.removeAttribute('tabindex'));
     // setUpAudio annotates each note with its position, which makes click-to-play work.
     t.setUpAudio({});
+    const drawn = root.querySelector('svg');
+    if (drawn) centerLyrics(drawn);
     tuneRef.current = t;
     setTune(t);
   }, [sheet.abc, sheet.empty, score.transpose, editing, layout, fitWidth]);
@@ -2070,17 +2080,11 @@ export default function App() {
   };
 
   const openPatch = () => {
-    setPatchMode('replace');
     if (activeRange) {
       setPatchFrom(String(activeRange.from));
       setPatchTo(String(activeRange.to));
       setInsertBefore(String(activeRange.from));
-    } else {
-      setPatchFrom('');
-      setPatchTo('');
-      setInsertBefore('');
     }
-    setInsertWhere('start');
     setModulesOpen(true);
   };
   const onImportRef = useRef(onImport);
@@ -2389,6 +2393,10 @@ export default function App() {
                 }
                 voiceName={curSel && score.voices.length > 1 ? score.voices[curSel.voice]?.name : undefined}
                 keyHere={selDrums ? undefined : keyHere}
+                lyric={selIsNote && curSel ? E.lyricOf(ev, curSel) : null}
+                onLyric={(text) => {
+                  if (curSel) apply(E.setLyric(ev, curSel, text));
+                }}
                 onInfo={() => setInfoOpen(true)}
                 onDone={() => setEditing(false)}
               />

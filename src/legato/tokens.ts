@@ -76,6 +76,25 @@ export function tokenize(line: string): Tok[] {
 
 export const isMusic = (t: { kind: TokKind }) => t.kind === 'note' || t.kind === 'rest' || t.kind === 'chord';
 
+/**
+ * Drop a second copy of the same written pitch inside a chord.
+ * Two noteheads on one pitch come from a recognition glitch: the staff shows
+ * them side by side, and playback strikes that key twice.
+ */
+export function uniqueChord(inner: string): string {
+  const seen = new Set<string>();
+  let out = '';
+  for (const t of tokenize(inner)) {
+    if (t.kind === 'note') {
+      const key = `${t.acc}|${t.letter}|${t.oct}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    out += inner.slice(t.start, t.end);
+  }
+  return out.replace(/\s+/g, '');
+}
+
 // ---------- Durations ----------
 
 /** ABC length suffix -> multiple of the unit note length. */

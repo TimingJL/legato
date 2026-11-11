@@ -110,3 +110,49 @@ export function drawOverlay(
     }
   }
 }
+
+/** A trailing hyphen or comma hangs off the syllable; it is not part of the word. */
+const lyricHanger = /[-‐-‒–—―~,.;:!?、。，．！？'’"]+$/u;
+
+/** Screen x of the sung letters, leaving a trailing hyphen or comma out of the center. */
+function lyricBodyCenter(lyric: SVGTextElement, box: DOMRect): number {
+  const line = (lyric.querySelector('tspan')?.textContent ?? lyric.textContent ?? '').replace(/\u00a0/g, '');
+  const body = line.replace(lyricHanger, '');
+  if (!body || body === line) return box.left + box.width / 2;
+  const probe = lyric.cloneNode(false) as SVGTextElement;
+  probe.textContent = body;
+  probe.setAttribute('visibility', 'hidden');
+  lyric.parentNode?.appendChild(probe);
+  const width = probe.getBoundingClientRect().width;
+  probe.remove();
+  if (!width || width > box.width) return box.left + box.width / 2;
+  return box.left + width / 2;
+}
+
+/**
+ * abcjs anchors a lyric on the left edge of its notehead. Move each syllable so
+ * the character itself sits on the middle of that same notehead.
+ */
+export function centerLyrics(svg: SVGSVGElement) {
+  for (const lyric of svg.querySelectorAll<SVGTextElement>('.abcjs-lyric')) {
+    const head = lyric.closest('.abcjs-note')?.querySelector<SVGGraphicsElement>('.abcjs-notehead');
+    if (!head) continue;
+    const box = lyric.getBoundingClientRect();
+    const headBox = head.getBoundingClientRect();
+    if (!box.width || !headBox.width) continue;
+    const scale = Math.abs(lyric.getScreenCTM()?.a ?? 1) || 1;
+    const shift = (headBox.left + headBox.width / 2 - lyricBodyCenter(lyric, box)) / scale;
+    if (Math.abs(shift) < 0.3) continue;
+    const move = (el: Element) => {
+      const at = el.getAttribute('x');
+      if (at != null && at !== '') el.setAttribute('x', String(Number(at) + shift));
+    };
+    move(lyric);
+    lyric.querySelectorAll('tspan').forEach(move);
+  }
+  if (document.fonts?.status !== 'loaded') {
+    void document.fonts.ready.then(() => {
+      if (svg.isConnected) centerLyrics(svg);
+    });
+  }
+}

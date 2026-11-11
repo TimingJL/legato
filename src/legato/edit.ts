@@ -446,6 +446,143 @@ function lyricFollows(src: string, lineStart: number): boolean {
   return next.trim().startsWith('>');
 }
 
+const sings = (t: { kind: string }) => t.kind === 'note' || t.kind === 'chord';
+
+function lineEndAt(src: string, start: number): number {
+  const nl = src.indexOf('\n', start);
+  return nl < 0 ? src.length : nl;
+}
+
+/** The `>` line directly under a music line. */
+function lyricLineAt(src: string, musicStart: number): { start: number; end: number } | null {
+  const musicEnd = lineEndAt(src, musicStart);
+  if (musicEnd >= src.length || src[musicEnd] !== '\n') return null;
+  const start = musicEnd + 1;
+  const end = lineEndAt(src, start);
+  if (!src.slice(start, end).trim().startsWith('>')) return null;
+  return { start, end };
+}
+
+function lyricIndex(music: string, tokenStart: number): number {
+  let n = 0;
+  for (const t of tokenize(music)) {
+    if (t.start >= tokenStart) break;
+    if (sings(t)) n++;
+  }
+  return n;
+}
+
+/** One sung slot. A hyphen joins this syllable to the next, the way `Freu-de,` does. */
+interface Syllable {
+  text: string;
+  kind: 'word' | 'hold' | 'skip';
+  hyphen: boolean;
+}
+
+const skipSyl = (): Syllable => ({ text: '', kind: 'skip', hyphen: false });
+
+/** Split a `>` line the way the score does: spaces, hyphens, holds, and skips are boundaries. */
+function parseSyllables(body: string): Syllable[] {
+  const out: Syllable[] = [];
+  let buf = '';
+  let esc = false;
+  const flush = (divider: string) => {
+    const text = buf.replace(/\\([-_*|~])/g, '$1').replace(/~/g, ' ');
+    buf = '';
+    if (text) out.push({ text, kind: 'word', hyphen: divider === '-' });
+    else if (divider === '-' && out.length) out[out.length - 1].hyphen = true;
+    if (!text && divider === '_') out.push({ text: '', kind: 'hold', hyphen: false });
+    if (!text && divider === '*') out.push(skipSyl());
+  };
+  for (const c of `${body.trim()} `) {
+    if (esc) {
+      buf += c;
+      esc = false;
+      continue;
+    }
+    if (c === '\\') {
+      esc = true;
+      continue;
+    }
+    if (c === ' ' || c === '-' || c === '_' || c === '*') flush(c);
+    else buf += c;
+  }
+  return out;
+}
+
+function serializeSyllables(syls: Syllable[]): string {
+  let out = '';
+  for (const s of syls) {
+    const piece = s.kind === 'hold' ? '_' : s.kind === 'skip' ? '*' : `${s.text}${s.hyphen ? '-' : ''}`;
+    if (!piece) continue;
+    if (out && !out.endsWith('-')) out += ' ';
+    out += piece;
+  }
+  return out;
+}
+
+function lyricBody(src: string, line: { start: number; end: number }): string {
+  return src.slice(line.start, line.end).replace(/^\s*>\s*/, '');
+}
+
+export interface LyricSlot {
+  /** The characters sung on this note. Empty when the note holds the previous word or has none. */
+  text: string;
+  /** This note keeps singing the previous word (`_`). */
+  held: boolean;
+}
+
+/** The lyric under the selected note, or null when the selection is not a note. */
+export function lyricOf(env: Env, sel: Sel | null): LyricSlot | null {
+  const f = find(env, sel);
+  if (!f || !sings(f.t)) return null;
+  const music = env.src.slice(f.t.lineStart, lineEndAt(env.src, f.t.lineStart));
+  const index = lyricIndex(music, f.t.abs - f.t.lineStart);
+  const line = lyricLineAt(env.src, f.t.lineStart);
+  const syl = line ? parseSyllables(lyricBody(env.src, line))[index] : undefined;
+  if (!syl || syl.kind === 'skip') return { text: '', held: false };
+  if (syl.kind === 'hold') return { text: '', held: true };
+  return { text: syl.text, held: false };
+}
+
+/** Set, add, or clear the lyric under the selected note. An empty string removes it. */
+export function setLyric(env: Env, sel: Sel, raw: string): Edit | null {
+  const f = find(env, sel);
+  if (!f || !sings(f.t)) return null;
+  const musicEnd = lineEndAt(env.src, f.t.lineStart);
+  const music = env.src.slice(f.t.lineStart, musicEnd);
+  const index = lyricIndex(music, f.t.abs - f.t.lineStart);
+  const count = tokenize(music).filter(sings).length;
+  const typed = raw.trim().replace(/\s+/g, '');
+  const line = lyricLineAt(env.src, f.t.lineStart);
+  const syls = line ? parseSyllables(lyricBody(env.src, line)) : Array.from({ length: count }, skipSyl);
+  while (syls.length < Math.max(count, index + 1)) syls.push(skipSyl());
+  const current = syls[index] ?? skipSyl();
+  let next: Syllable;
+  if (!typed || typed === '*') next = skipSyl();
+  else if (typed === '_') next = { text: '', kind: 'hold', hyphen: false };
+  else {
+    const text = typed.replace(/-+$/, '');
+    const cjk = /[\u3400-\u9fff]/.test(text);
+    next = { text, kind: 'word', hyphen: typed.endsWith('-') || (!cjk && current.hyphen) };
+  }
+  if (next.kind === current.kind && next.text === current.text && next.hyphen === current.hyphen) return null;
+  syls[index] = next;
+  const keep = syls.some((s) => s.kind !== 'skip');
+  let src: string;
+  if (!keep) {
+    if (!line) return null;
+    src = env.src.slice(0, line.start - 1) + env.src.slice(line.end);
+  } else if (!line) {
+    src = `${env.src.slice(0, musicEnd)}\n> ${serializeSyllables(syls)}${env.src.slice(musicEnd)}`;
+  } else {
+    const head = env.src.slice(line.start, line.end).match(/^\s*>\s*/)?.[0] ?? '> ';
+    const prefix = head.endsWith(' ') ? head : `${head} `;
+    src = env.src.slice(0, line.start) + prefix + serializeSyllables(syls) + env.src.slice(line.end);
+  }
+  return src === env.src ? null : { src, sel };
+}
+
 function insertIntoEmptyVoice(env: Env, voice: number, text: string): Edit | null {
   const lines = env.src.split('\n');
   let n = -1;
@@ -523,11 +660,18 @@ function pitchesAt(env: Env, toks: VTok[], i: number): Pitch[] {
   const t = toks[i];
   if (t.kind === 'note' && t.d !== undefined) return [{ d: t.d, alter: t.alter ?? 0 }];
   if (t.kind !== 'chord') return [];
+  const seen = new Set<string>();
   return tokenize(t.inner ?? '')
     .filter((x) => x.kind === 'note')
     .map((x) => {
       const d = diatonic(x.letter, x.oct);
       return { d, alter: x.acc ? ACC_ALTER[x.acc] : contextAlter(env, toks, i, d) };
+    })
+    .filter((p) => {
+      const key = `${p.d}:${p.alter}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
     })
     .sort((a, b) => a.d - b.d);
 }

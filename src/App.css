@@ -1678,6 +1678,47 @@ button.icon.follow.on {
 .tb-spacer {
   flex: 1 0 12px;
 }
+.tb-lyric {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-right: 4px;
+}
+.tb-lyric span {
+  font-size: 12px;
+  font-weight: 650;
+}
+.tb-lyric input {
+  width: 8em;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.tb-lyric input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.tb-lyric button {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tb-lyric button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 .tb-status {
   flex-shrink: 0;
   margin-right: 4px;

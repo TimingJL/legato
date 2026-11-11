@@ -276,6 +276,44 @@ function Menu(props: {
 
 const keepFocus = (e: React.MouseEvent) => e.preventDefault();
 
+/** The characters under the selected note. Blur or Enter writes them; clearing removes them. */
+function LyricField(props: { text: string; held: boolean; onCommit: (text: string) => void }) {
+  const [text, setText] = useState(props.text);
+  const commit = (value: string) => {
+    if (value.trim() === props.text) return;
+    props.onCommit(value);
+  };
+  return (
+    <label className="tb-lyric">
+      <span>歌詞</span>
+      <input
+        value={text}
+        placeholder={props.held ? '接著唱上一個字' : '這個音的字'}
+        aria-label="這個音的歌詞"
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => commit(text)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit(text);
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+      />
+      <button
+        type="button"
+        disabled={!props.text && !props.held}
+        onMouseDown={keepFocus}
+        onClick={() => props.onCommit('')}
+        title="拿掉這個音的歌詞"
+      >
+        刪除
+      </button>
+    </label>
+  );
+}
+
 // ---------- Toolbar ----------
 
 export function EditToolbar(props: {
@@ -292,6 +330,10 @@ export function EditToolbar(props: {
   voiceName?: string;
   /** The selected measure's key: for changing the key from there. */
   keyHere?: { measure: number; key: string; changesHere: boolean };
+  /** Lyric under the selected note. Null hides the field (a rest, or nothing selected). */
+  lyric: { text: string; held: boolean } | null;
+  /** Empty text removes the lyric. */
+  onLyric: (text: string) => void;
   onInfo: () => void;
   onDone: () => void;
 }) {
@@ -434,6 +476,14 @@ export function EditToolbar(props: {
         {Icon.trash}
       </Btn>
       <Sep />
+      {props.lyric && (
+        <LyricField
+          key={`${props.lyric.held ? '_' : ''}${props.lyric.text}`}
+          text={props.lyric.text}
+          held={props.lyric.held}
+          onCommit={props.onLyric}
+        />
+      )}
 
       <Menu title="調號：從這一小節開始換調" wide label={<span className="tb-label">♯♭ 調號</span>}>
         {(close) =>

@@ -13,9 +13,10 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { attachLyrics } from './lyrics.mjs';
 
 const env = (name, fallback) => process.env[name] ?? fallback;
 const PORT = Number(env('PORT', 8080));
@@ -120,9 +121,9 @@ function sniff(buf) {
 }
 
 /** Run a helper tool; resolves with its exit code and output. */
-function exec(cmd, args, timeoutMs) {
+function exec(cmd, args, timeoutMs, cwd) {
   return new Promise((resolve) => {
-    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], cwd });
     let out = '';
     const timer = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
     p.stdout.on('data', (d) => (out = (out + d).slice(-4000)));
@@ -219,8 +220,10 @@ async function run(job) {
   // A score with several movements comes out as score.mvt1.mxl, score.mvt2.mxl…: use the first.
   const mxl = files.filter((f) => f.endsWith('.mxl')).sort()[0];
   if (mxl) {
+    const result = join(out, mxl);
+    await fillLyrics(job, result, dir);
     job.state = 'done';
-    job.result = join(out, mxl);
+    job.result = result;
     secPerPage = 0.7 * secPerPage + 0.3 * (seconds / Math.max(1, job.pages));
   } else {
     job.state = 'failed';
@@ -232,6 +235,123 @@ async function run(job) {
         : '辨識不出五線譜。照片太歪、太暗、有陰影或解析度不夠都會這樣，可以改用 AI 轉換試試';
   }
   log(job.state, job.id, `${Math.round(seconds)}s`, `${secPerPage.toFixed(0)}s/page`, job.error ?? '');
+}
+
+/**
+ * When the score has no lyrics, read the words on the page and attach a line
+ * only when its syllable count matches that staff. A mismatch leaves the file
+ * as recognition produced it.
+ */
+async function fillLyrics(job, mxlPath, dir) {
+  if (job.state === 'cancelled') return;
+  try {
+    const unpacked = join(dir, 'mxl');
+    await rm(unpacked, { recursive: true, force: true });
+    const unzipped = await exec('unzip', ['-o', '-q', mxlPath, '-d', unpacked], 30_000);
+    if (unzipped.code !== 0) return log('lyrics', job.id, 'unzip', unzipped.out.slice(-200));
+    const container = await readFile(join(unpacked, 'META-INF/container.xml'), 'utf8').catch(() => '');
+    const root = container.match(/full-path="([^"]+)"/)?.[1] ?? 'score.xml';
+    const xmlPath = join(unpacked, root);
+    const xml = await readFile(xmlPath, 'utf8');
+    const images = await pageImages(job, dir);
+    if (!images.length) return;
+    const pages = [];
+    for (let i = 0; i < images.length; i++) {
+      const image = images[i];
+      const size = imageSize(await readFile(image));
+      if (!size) return log('lyrics', job.id, 'ocr', 'no image size');
+      const words = await lyricWords(image, dir, i);
+      if (!words) return;
+      pages.push({ ...size, words });
+    }
+    const next = attachLyrics(xml, pages);
+    if (next === xml) return log('lyrics', job.id, 'no match');
+    await writeFile(xmlPath, next);
+    const packed = `${mxlPath}.lyrics.mxl`;
+    const zipped = await exec('zip', ['-q', '-r', '-X', packed, '.'], 30_000, unpacked);
+    if (zipped.code !== 0) return log('lyrics', job.id, 'zip', zipped.out.slice(-200));
+    await rename(packed, mxlPath);
+    const added = next.split('<lyric ').length - 1;
+    log('lyrics', job.id, 'attached', added);
+  } catch (e) {
+    log('lyrics', job.id, 'skipped', e.message);
+  }
+}
+
+async function lyricWords(image, dir, index) {
+  // Several languages at once make Traditional Chinese disappear. Read the
+  // page once per script and keep the reading that actually found letters.
+  const passes = [
+    ['chi_tra', /[\u3400-\u9fff]/u],
+    ['kor', /[\uac00-\ud7af]/u],
+  ];
+  let best = null;
+  let bestScore = -1;
+  for (const [lang, script] of passes) {
+    const base = join(dir, `lyric-${index}-${lang}`);
+    const ocr = await exec('tesseract', [image, base, '-l', lang, '--psm', '6', 'tsv'], 90_000);
+    if (ocr.code !== 0) {
+      log('lyrics', 'ocr', lang, ocr.out.slice(-200));
+      continue;
+    }
+    const words = parseTsv(await readFile(`${base}.tsv`, 'utf8'));
+    let score = 0;
+    for (const word of words) {
+      if ((word.conf ?? 0) < 20) continue;
+      score += [...word.text].filter((ch) => script.test(ch)).length;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = words;
+    }
+  }
+  return best ?? [];
+}
+
+async function pageImages(job, dir) {
+  if (job.kind !== 'pdf') return [job.input];
+  const imgDir = join(dir, 'lyric-pages');
+  await mkdir(imgDir, { recursive: true });
+  const rendered = await exec('pdftoppm', ['-png', '-r', '144', job.input, join(imgDir, 'p')], 120_000);
+  if (rendered.code !== 0) return [];
+  const names = (await readdir(imgDir)).filter((name) => name.endsWith('.png'));
+  names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  return names.map((name) => join(imgDir, name));
+}
+
+function imageSize(buf) {
+  if (buf.length > 24 && buf[0] === 0x89 && buf.toString('ascii', 1, 4) === 'PNG') {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < buf.length) {
+      if (buf[i] !== 0xff) return null;
+      const marker = buf[i + 1];
+      if (marker >= 0xc0 && marker <= 0xc2) return { width: buf.readUInt16BE(i + 7), height: buf.readUInt16BE(i + 5) };
+      i += 2 + buf.readUInt16BE(i + 2);
+    }
+  }
+  return null;
+}
+
+function parseTsv(text) {
+  const words = [];
+  for (const line of text.split('\n').slice(1)) {
+    const col = line.split('\t');
+    if (col.length < 12 || col[0] !== '5') continue;
+    const text = col.slice(11).join('\t').trim();
+    if (!text) continue;
+    words.push({
+      text,
+      x: Number(col[6]),
+      y: Number(col[7]),
+      w: Number(col[8]),
+      h: Number(col[9]),
+      conf: Number(col[10]),
+    });
+  }
+  return words;
 }
 
 /** Stop a job: take it out of the queue, or kill it if it is running. */

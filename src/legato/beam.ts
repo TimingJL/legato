@@ -12,7 +12,7 @@
 //
 // In ABC, notes beam when nothing separates them and break at a space, so
 // beaming is done by rewriting only the spaces between notes.
-import { fraction, lenMul, lenStr, tokenize } from './tokens';
+import { fraction, lenMul, lenStr, tokenize, uniqueChord, type Tok } from './tokens';
 
 const EPS = 1e-9;
 const TUPLET_Q: Record<number, number> = { 2: 3, 3: 2, 4: 3, 6: 2 };
@@ -57,6 +57,21 @@ export function restsAt(pos: number, len: number, meter: string, unit: number): 
   return out;
 }
 
+/** Chord text with a duplicated pitch removed. One pitch left is written as a note. */
+function chordText(line: string, t: Tok): string {
+  if (t.inner == null) return line.slice(t.start, t.end);
+  const inner = uniqueChord(t.inner);
+  const notes = tokenize(inner).filter((x) => x.kind === 'note');
+  if (!notes.length) return line.slice(t.start, t.end);
+  const head = line.slice(t.start, t.core);
+  if (notes.length === 1) {
+    const n = notes[0];
+    const tie = t.tie || n.tie ? '-' : '';
+    return `${head}${inner.slice(n.start, n.core)}${n.acc}${n.letter}${n.oct}${t.len}${tie}`;
+  }
+  return `${head}[${inner}]${t.len}${t.tie ? '-' : ''}`;
+}
+
 /** Length in whole notes of a note/rest/chord token, before tuplet scaling. */
 function tokenLength(t: ReturnType<typeof tokenize>[number], unit: number, bar: number): number {
   if (t.kind === 'rest' && t.letter === 'Z') return bar * (t.len ? Number(t.len) || 1 : 1);
@@ -86,7 +101,7 @@ export function beamVoice(lines: string[], meter: string, unitStr: string): stri
     // The beam group the previous note belongs to, if it touches the next token.
     let group: { start: number; beamable: boolean } | null = null;
     for (const t of tokenize(line)) {
-      const text = line.slice(t.start, t.end);
+      const text = t.kind === 'chord' ? chordText(line, t) : line.slice(t.start, t.end);
       if (t.kind === 'space') {
         space += text;
         continue;
