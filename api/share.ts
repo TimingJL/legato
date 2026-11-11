@@ -1,7 +1,7 @@
 // Vercel Function: short share links.
 //   POST /api/share  {"src": "<score>"}  →  {"id": "k7Qm2pXa9bC1"}
 //   GET  /api/share?id=k7Qm2pXa9bC1      →  the score (text/plain)
-import { loadScore, saveScore, ShareError } from '../server/shareStore';
+import { loadScore, saveScore, ShareError } from '../server/shareStore.js';
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
