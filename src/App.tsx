@@ -74,7 +74,7 @@ import {
   voiceIndexes,
   type PartScore,
 } from './legato/parts';
-import { centerLyrics, drawOverlay } from './legato/overlay';
+import { centerLyrics, closestLyric, drawOverlay } from './legato/overlay';
 import { applyTheme, effectiveTheme, loadTheme, systemPrefersDark, type ThemeChoice } from './legato/theme';
 import { LibraryDrawer } from './components/LibraryDrawer';
 import { EditToolbar, DURATIONS } from './components/EditToolbar';
@@ -342,6 +342,16 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   // Clicks with the score. Remembered. Solo practice uses the same switch.
   const [clickOn, setClickOn] = useState(() => localStorage.getItem('legato:metronome') === '1');
+  // Clicking a note sounds it. On unless it was turned off. Editing and reading share this.
+  const [hearClick, setHearClick] = useState(() => localStorage.getItem('legato:hearClick') !== '0');
+  const setHear = (next: boolean) => {
+    setHearClick(next);
+    try {
+      localStorage.setItem('legato:hearClick', next ? '1' : '0');
+    } catch {
+      /* storage unavailable */
+    }
+  };
   const [metroSolo, setMetroSolo] = useState(false);
   const [metroOpen, setMetroOpen] = useState(false);
   const [metroBpm, setMetroBpm] = useState(() => storedNum('legato:metroBpm', 100, 30, 300));
@@ -434,6 +444,10 @@ export default function App() {
   // Whether abcjs reported the current click as a click on a note (reset on
   // every press; a click that isn't clears the selection).
   const noteClicked = useRef(false);
+  // Where the pointer went down, and whether it actually moved. abcjs measures a
+  // drag in its own coordinates, which are wrong for a click on the lyric, so a
+  // stationary click otherwise changes the pitch.
+  const pressRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const marqueeRef = useRef(false);
   const clickRef = useRef<
     (c: { whole: number; measure: number; startChar: number; shift: boolean; dragStep: number }) => void
@@ -664,19 +678,39 @@ export default function App() {
       // abcjs passes the mouse event as a 6th argument its typings leave out.
       clickListener: ((el: unknown, _tune: number, classes: string, _analysis: unknown, drag: unknown, ev?: MouseEvent) => {
         const abc = el as unknown as { currentTrackWholeNotes?: number | number[]; startChar?: number };
-        // Only a mouse drag moves a note: on touch screens the same gesture scrolls the page.
+        // Only a mouse drag that really moved the pointer changes the pitch.
+        // On touch screens the same gesture scrolls the page. A click on the
+        // words reports a bogus distance, so it must not count as a drag either.
         let step = (drag as { step?: number } | undefined)?.step ?? 0;
-        if (step && !(ev instanceof MouseEvent && ev.type === 'mouseup')) {
+        const dragged = step !== 0 && ev instanceof MouseEvent && ev.type === 'mouseup' && pressRef.current?.moved;
+        if (!dragged) {
+          if (step) root.querySelectorAll('[selectable][transform]').forEach((x) => x.removeAttribute('transform'));
           step = 0;
-          root.querySelectorAll('[selectable][transform]').forEach((x) => x.removeAttribute('transform'));
+        }
+        root.querySelector('svg')?.classList.remove('abcjs-dragging-in-progress');
+        // A click on the words: overlapping syllables would otherwise select whichever
+        // character was painted last. A drag still belongs to the note that was grabbed.
+        let chosen = abc;
+        let noteClasses = classes;
+        const svg = root.querySelector('svg');
+        const lyric = step || !(ev instanceof MouseEvent) || !svg ? null : closestLyric(svg, ev.clientX, ev.clientY);
+        const lyricNote = lyric?.closest('.abcjs-note');
+        if (lyricNote) {
+          const index = Number(lyricNote.getAttribute('data-index'));
+          const list = (tuneRef.current as unknown as { getSelectableArray?: () => { svgEl: Element; absEl?: { abcelem?: typeof abc } }[] } | null)?.getSelectableArray?.();
+          const found = list?.[index];
+          if (found?.svgEl === lyricNote && found.absEl?.abcelem) {
+            chosen = found.absEl.abcelem;
+            noteClasses = lyricNote.getAttribute('class') ?? classes;
+          }
         }
         // With repeats a note has several positions; use the first one.
-        const whole = Array.isArray(abc.currentTrackWholeNotes) ? abc.currentTrackWholeNotes[0] : abc.currentTrackWholeNotes;
-        const mm = classes.match(/abcjs-mm(\d+)/);
+        const whole = Array.isArray(chosen.currentTrackWholeNotes) ? chosen.currentTrackWholeNotes[0] : chosen.currentTrackWholeNotes;
+        const mm = noteClasses.match(/abcjs-mm(\d+)/);
         if (typeof whole !== 'number' || !mm) return;
         const shift = !!ev?.shiftKey;
         noteClicked.current = true;
-        clickRef.current({ whole, measure: Number(mm[1]) + 1, startChar: abc.startChar ?? -1, shift, dragStep: step });
+        clickRef.current({ whole, measure: Number(mm[1]) + 1, startChar: chosen.startChar ?? -1, shift, dragStep: step });
       }) as unknown as ClickListener,
     });
     let width = layout === 'auto' ? fitWidth : DEFAULT_STAFFWIDTH;
@@ -1057,20 +1091,22 @@ export default function App() {
   // select whole measures from the caret's measure to the clicked one.
   clickRef.current = ({ whole, measure, startChar, shift, dragStep }) => {
     if (marqueeRef.current) return;
-    if (editing && !shift && !extendNext) {
+    if (!shift && !extendNext) {
       const hit = E.abcToSrc(sheet.lineMap, startChar);
-      if (hit) {
+      if (hit && editing) {
         // Dragged down by `dragStep` lines and spaces (drum parts don't move this way).
         if (dragStep && !isDrums(score.voices[hit.voice]?.instrument)) {
           const moved = E.moveSteps(env, hit, -dragStep);
           if (moved) {
-            apply(moved, hit);
+            apply(moved, hearClick ? hit : false);
             return;
           }
         }
         setSel(hit);
-        preview(hit);
       }
+      // Reading and editing both sound the note, unless that was turned off.
+      // While the score is already playing, the click just moves the start point.
+      if (hit && hearClick) preview(hit);
     }
     if ((shift || extendNext) && caret) {
       const sel = { from: Math.min(caret.measure, measure), to: Math.max(caret.measure, measure) };
@@ -1114,6 +1150,28 @@ export default function App() {
     const span = activeRange.from === activeRange.to ? tr("第 {from} 小節", { from: activeRange.from }) : tr("第 {from}–{to} 小節", { from: activeRange.from, to: activeRange.to });
     setToast(tr("已刪除{span}。", { span: span }));
   };
+
+  // Screen movement of the current press. abcjs's own drag distance is not usable
+  // (a click on a lyric looks like a long drag), so pitch changes only follow this.
+  useEffect(() => {
+    const root = scoreRef.current;
+    if (!root) return;
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      pressRef.current = { x: e.clientX, y: e.clientY, moved: false };
+    };
+    const move = (e: PointerEvent) => {
+      const p = pressRef.current;
+      if (!p || p.moved) return;
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) p.moved = true;
+    };
+    root.addEventListener('pointerdown', down);
+    root.addEventListener('pointermove', move);
+    return () => {
+      root.removeEventListener('pointerdown', down);
+      root.removeEventListener('pointermove', move);
+    };
+  }, [tune]);
 
   // A click on the score's empty space (not on a note) lets go of everything:
   // the range, the start point, and the note being edited.
@@ -1244,9 +1302,15 @@ export default function App() {
       }
       return;
     }
+    const shift = envNow.parsed.score.transpose;
+    const pitches = E.pitchesOf(envNow, at);
+    if (pitches.length) {
+      for (const p of pitches) void player().preview(at.voice, inst, E.midiOf(p.d, p.alter) + shift).catch(() => {});
+      return;
+    }
     const midi = E.pitchOf(envNow, at);
     if (midi === null) return;
-    void player().preview(at.voice, inst, midi + envNow.parsed.score.transpose).catch(() => {});
+    void player().preview(at.voice, inst, midi + shift).catch(() => {});
   };
 
   /** Apply an edit: record undo, update the text, select, and sound the note. */
@@ -1575,6 +1639,9 @@ export default function App() {
         g.matches('.abcjs-notehead') ? [g] : [...g.querySelectorAll<SVGGraphicsElement>('.abcjs-notehead')],
       );
     const onMove = (e: MouseEvent) => {
+      // The words sit under the note. Hovering them is about selecting that note,
+      // not about adding a chord tone on the staff.
+      if ((e.target as Element | null)?.closest?.('.abcjs-lyric')) return hide();
       const hs = heads();
       const pitches = chordRef.current.pitches;
       const svg = hs[0]?.ownerSVGElement;
@@ -1639,7 +1706,10 @@ export default function App() {
       ghost = g;
     };
     const onDown = (e: MouseEvent) => {
-      if (target === null || e.button !== 0) return;
+      if ((e.target as Element | null)?.closest?.('.abcjs-lyric')) return;
+      // Only a click on the faint note itself adds it. Anywhere else, including
+      // another note in the same column, must still select that note.
+      if (target === null || e.button !== 0 || !(e.target as Element | null)?.closest?.('.chord-ghost')) return;
       e.preventDefault();
       e.stopPropagation();
       const d = target;
@@ -2528,6 +2598,14 @@ export default function App() {
                 <button className="toggle" onClick={openPatch} disabled={importing !== null} title={tr("匯入幾頁，取代一段或插入")}>
                   {tr("用匯入修正")}
                 </button>
+                <button
+                  className={hearClick ? 'toggle on' : 'toggle'}
+                  aria-pressed={hearClick}
+                  onClick={() => setHear(!hearClick)}
+                  title={hearClick ? tr("點音符時發出聲音（再按一下關閉）") : tr("點音符時發出聲音")}
+                >
+                  {tr("點擊發聲")}
+                </button>
                 <button className="toggle edit-toggle" onClick={startEditing} title={tr("在譜上直接輸入與修改音符")}>
                   {tr("✎ 編輯")}
                 </button>
@@ -2869,6 +2947,19 @@ export default function App() {
               )}
             </div>
             <p className="setting-note">{tr("轉調會寫進譜裡（transpose），分享出去的連結也會是新的調。")}</p>
+          </section>
+
+          <section className="setting-group">
+            <h3>{tr("點音符")}</h3>
+            <button
+              type="button"
+              className={hearClick ? 'toggle on' : 'toggle'}
+              aria-pressed={hearClick}
+              onClick={() => setHear(!hearClick)}
+              title={hearClick ? tr("點音符時發出聲音（再按一下關閉）") : tr("點音符時發出聲音")}
+            >
+              {tr("點擊發聲")}
+            </button>
           </section>
 
           </>

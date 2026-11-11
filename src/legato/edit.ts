@@ -211,7 +211,18 @@ export function abcToSrc(lineMap: LineRef[], abcChar: number): { voice: number; 
   if (a.i < 0) return null;
   const s = solid(ref.srcText);
   if (s.length !== a.toks.length) return null;
-  const t = s[a.i];
+  // abcjs counts a slur, a tie, or a mark in front of a note as part of that note.
+  // Those are their own tokens here, so land on the note they belong to.
+  let i = a.i;
+  if (!isMusic(s[i])) {
+    for (let k = i + 1; k < s.length && s[k].kind !== 'bar'; k++) {
+      if (isMusic(s[k])) {
+        i = k;
+        break;
+      }
+    }
+  }
+  const t = s[i];
   return isMusic(t) ? { voice: ref.voice, at: ref.srcStart + t.start } : null;
 }
 

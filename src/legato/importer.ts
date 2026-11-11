@@ -79,11 +79,15 @@ export function isScoreImage(file: File): boolean {
 /** Where an image is recognized: the Audiveris server, or the AI recognizer. */
 export type Route = 'omr' | 'ai';
 
+// Older results were saved before lyrics were kept. A new prefix makes the next
+// import of the same file ask the server again instead of replaying that copy.
+const OMR_CACHE = 'omr:2:';
+
 /** Turn Audiveris' MusicXML into a score, and remember it for this file. */
 async function fromRecognized(mxl: File, name: string, hash: string): Promise<ImportOutcome> {
   const text = musicXmlToLegato(await readMusicXml(mxl), name.replace(/\.[^.]+$/, ''));
   const issues = checkScore(text);
-  cacheSet(`omr:${hash}`, { text, issues });
+  cacheSet(`${OMR_CACHE}${hash}`, { text, issues });
   return {
     text: withIssueNotes(text, issues, tr("自動辨識：下列地方需要對照原譜確認")),
     message: issues.length
@@ -140,7 +144,7 @@ export async function importFile(
   const hash = await fileHash(file);
 
   if (OMR_URL && (file.type === 'application/pdf' || route === 'omr')) {
-    const key = `omr:${hash}`;
+    const key = `${OMR_CACHE}${hash}`;
     const done = cacheGet(key);
     if (done) {
       return {

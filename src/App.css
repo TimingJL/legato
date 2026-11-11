@@ -415,6 +415,18 @@ input.rename {
 .score .abcjs-rest {
   cursor: pointer;
 }
+/* Slurs and ties are drawn on top of the notes and the words under them, and a
+   click on the arc itself is not a note. The click then looks like empty paper
+   and the selection disappears. Let it fall through to the note underneath. */
+.score .abcjs-slur,
+.score .abcjs-tie,
+.score .abcjs-beam-elem,
+.score .abcjs-triplet,
+.score .abcjs-decoration,
+.score .abcjs-dynamics,
+.score .abcjs-ending {
+  pointer-events: none;
+}
 /* The notes sounding right now: a bright color that stands apart from black notes
    and from the blue selection, with a slightly heavier outline. */
 .score .playing,

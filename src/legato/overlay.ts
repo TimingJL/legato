@@ -130,6 +130,29 @@ function lyricBodyCenter(lyric: SVGTextElement, box: DOMRect): number {
 }
 
 /**
+ * The syllable the pointer is on. Neighboring characters overlap when notes sit
+ * close together, and the one drawn later covers the other, so a hit test of
+ * the painted glyph picks the wrong note. The syllable whose center is nearest
+ * the pointer is the one that was meant.
+ */
+export function closestLyric(svg: SVGSVGElement, x: number, y: number): SVGTextElement | null {
+  let best: SVGTextElement | null = null;
+  let bestDx = Infinity;
+  for (const el of svg.querySelectorAll<SVGTextElement>('.abcjs-lyric')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    if (y < r.top - 4 || y > r.bottom + 4) continue;
+    const dx = Math.abs(x - (r.left + r.width / 2));
+    if (dx > r.width / 2 + 8) continue;
+    if (dx < bestDx) {
+      bestDx = dx;
+      best = el;
+    }
+  }
+  return best;
+}
+
+/**
  * abcjs anchors a lyric on the left edge of its notehead. Move each syllable so
  * the character itself sits on the middle of that same notehead.
  */
