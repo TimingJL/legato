@@ -1,0 +1,21 @@
+/* Who made Legato, at the bottom of the library drawer (pushed down when the
+   list is short, after it when the list is long). */
+.drawer.left .drawer-body {
+  display: flex;
+  flex-direction: column;
+}
+.drawer.left .drawer-body > * {
+  flex-shrink: 0;
+}
+.library-about {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.drawer.left .add-project {
+  /* room above the footer, even when a long list pushes it to the end */
+  margin-bottom: 28px;
+}
+.library-about .drawer-note {
+  margin: 0;
+}

@@ -2279,14 +2279,6 @@ a.contact:hover {
   flex: 1;
   min-width: 0;
 }
-.share-row {
-  margin-top: 16px;
-  padding-top: 2px;
-  border-top: 1px dashed var(--line);
-}
-.share-row .share-file {
-  margin-top: 0;
-}
 
 @media (max-width: 480px) {
   .format-list {
@@ -2345,9 +2337,3 @@ a.contact:hover {
   width: 56px;
 }
 
-.share-file {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-}

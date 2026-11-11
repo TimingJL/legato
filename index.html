@@ -2,6 +2,48 @@
 <html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
+    <!-- Google Tag Manager (GA is set up inside the container). Only real
+         visits count: not local development or preview deployments (only the
+         live site loads it), not automated browsers (tests), and not a browser
+         opted out by opening the site once with ?analytics=off (undo with
+         ?analytics=on), e.g. your own while checking a release. -->
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() {
+        dataLayer.push(arguments);
+      }
+      (function () {
+        var off = false;
+        try {
+          var q = new URLSearchParams(location.search).get('analytics');
+          if (q === 'off') localStorage.setItem('legato:no-analytics', '1');
+          if (q === 'on') localStorage.removeItem('legato:no-analytics');
+          off = localStorage.getItem('legato:no-analytics') === '1';
+          if (q) {
+            // Tidy the address bar.
+            var u = new URL(location.href);
+            u.searchParams.delete('analytics');
+            history.replaceState(null, '', u.pathname + u.search + u.hash);
+          }
+        } catch (e) {}
+        window.legatoAnalytics =
+          location.hostname === 'legato.taiming.me' && !navigator.webdriver && !off;
+      })();
+      if (window.legatoAnalytics) {
+        gtag('js', new Date());
+        (function (w, d, s, l, i) {
+          w[l] = w[l] || [];
+          w[l].push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
+          var f = d.getElementsByTagName(s)[0],
+            j = d.createElement(s),
+            dl = l != 'dataLayer' ? '&l=' + l : '';
+          j.async = true;
+          j.src = 'https://www.googletagmanager.com/gtm.js?id=' + i + dl;
+          f.parentNode.insertBefore(j, f);
+        })(window, document, 'script', 'dataLayer', 'GTM-PDRXTH9H');
+      }
+    </script>
+    <!-- End Google Tag Manager -->
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎼</text></svg>" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />

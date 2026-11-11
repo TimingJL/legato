@@ -3,6 +3,10 @@ import { Drawer } from './Drawer';
 import { actions, scoreTitle, type Library } from '../legato/library';
 import { OMR_URL } from '../legato/omr';
 import { ImportDialog } from './ImportDialog';
+import './LibraryDrawer.css';
+
+const CONTACT_NAME = 'Taiming';
+const CONTACT_EMAIL = 'eefozeo@gmail.com';
 export function LibraryDrawer(props: {
   open: boolean;
   onClose: () => void;
@@ -166,6 +170,14 @@ export function LibraryDrawer(props: {
       >
         ＋ 新專案
       </button>
+      <footer className="library-about">
+        <p className="drawer-note">
+          Legato：看五線譜、分聲部練習。由 {CONTACT_NAME} 製作；有問題、建議或想合作，歡迎來信：
+        </p>
+        <a className="contact" href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Legato 意見回饋')}`}>
+          ✉ {CONTACT_EMAIL}
+        </a>
+      </footer>
     </Drawer>
   );
 }

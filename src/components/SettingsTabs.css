@@ -1,0 +1,31 @@
+/* Tabs at the top of the settings drawer: 練習 / 版面 / 其他. */
+.settings-tabs {
+  position: sticky;
+  top: -12px; /* the drawer body's own top padding */
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  margin: -12px -16px 14px;
+  padding: 10px 16px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.settings-tabs button {
+  flex: 1;
+  padding: 8px 0 9px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+}
+.settings-tabs button:hover {
+  color: var(--text);
+}
+.settings-tabs button.on {
+  border-bottom-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}

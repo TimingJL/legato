@@ -35,6 +35,7 @@ import {
 import { formatExpiry, type ShareExpiry } from './legato/shareExpiry';
 import { ShareMenu } from './components/ShareMenu';
 import { MoreMenu } from './components/MoreMenu';
+import './components/SettingsTabs.css';
 import { keyName, keyOptions, parseKey, transposeTo } from './legato/keys';
 import { DEFAULT_TRANSPOSITION, TRANSPOSITIONS } from './legato/transpositions';
 import {
@@ -148,8 +149,6 @@ function initialBars(): BarNumbers {
 }
 
 // Where people can reach the maker (shown in the settings drawer).
-const CONTACT_NAME = 'Taiming';
-const CONTACT_EMAIL = 'eefozeo@gmail.com';
 
 // abcjs's default line width (px); wider when a line's content needs more.
 const DEFAULT_STAFFWIDTH = 740;
@@ -163,6 +162,24 @@ const PANE_FRACTION_AT_100 = 0.5;
  * reading width; full, the whole window (up to where lines get hard to follow).
  */
 type PageWidth = 'center' | 'full';
+
+/** The settings drawer is split into tabs: playing, the voices, how the page looks, the source text. */
+type SettingsTab = 'practice' | 'voices' | 'layout' | 'more';
+const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
+  { id: 'practice', label: '播放' },
+  { id: 'voices', label: '聲部' },
+  { id: 'layout', label: '版面' },
+  { id: 'more', label: '原始文字' },
+];
+const SETTINGS_TAB_KEY = 'legato:settings-tab';
+function initialSettingsTab(): SettingsTab {
+  try {
+    const v = localStorage.getItem(SETTINGS_TAB_KEY);
+    return SETTINGS_TABS.some((t) => t.id === v) ? (v as SettingsTab) : 'practice';
+  } catch {
+    return 'practice';
+  }
+}
 const PAGE_WIDTH_KEY = 'legato:page-width';
 const PAGE_MAX_WIDTH: Record<PageWidth, number> = { center: 1100, full: 1800 };
 function initialPageWidth(): PageWidth {
@@ -294,6 +311,15 @@ export default function App() {
   const [concert, setConcert] = useState(false);
   const [barNumbers, setBarNumbers] = useState<BarNumbers>(initialBars);
   const [layout, setLayout] = useState<Layout>(initialLayout);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(initialSettingsTab);
+  const pickSettingsTab = (t: SettingsTab) => {
+    setSettingsTab(t);
+    try {
+      localStorage.setItem(SETTINGS_TAB_KEY, t);
+    } catch {
+      /* storage unavailable */
+    }
+  };
   const [pageWidth, setPageWidthState] = useState<PageWidth>(initialPageWidth);
   const setPageWidth = (w: PageWidth) => {
     setPageWidthState(w);
@@ -2333,7 +2359,15 @@ export default function App() {
               播放打拍
             </button>
           </div>
-          <button className="chip" onClick={() => setSettingsOpen(true)} title="播放與聲部設定">
+          <button
+            className="chip"
+            onClick={() => {
+              // The tempo / key chip leads straight to the practice settings.
+              pickSettingsTab('practice');
+              setSettingsOpen(true);
+            }}
+            title="播放與聲部設定"
+          >
             <span>♩ = {bpm}</span>
             <span className="sep">·</span>
             <span>{currentKeyName}</span>
@@ -2748,308 +2782,332 @@ export default function App() {
       )}
 
       <Drawer side="right" open={settingsOpen} onClose={() => setSettingsOpen(false)} title="設定">
-        <section className="setting-group">
-          <h3>速度</h3>
-          <div className="tempo">
-            <button onClick={() => commitBpm(bpm - 4)} aria-label="慢一點">−</button>
-            <label>
-              <span className="tempo-note">♩ =</span>
-              <input
-                type="number"
-                inputMode="numeric"
-                min={MIN_BPM}
-                max={MAX_BPM}
-                value={bpmDraft ?? String(bpm)}
-                onChange={(e) => setBpmDraft(e.target.value)}
-                onBlur={() => bpmDraft !== null && commitBpm(Number(bpmDraft))}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                  if (e.key === 'Escape') setBpmDraft(null);
+        <div className="settings-tabs" role="tablist" aria-label="設定分類">
+          {SETTINGS_TABS.map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={settingsTab === t.id}
+              className={settingsTab === t.id ? 'on' : ''}
+              onClick={() => pickSettingsTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {settingsTab === 'practice' && (
+          <>
+          <section className="setting-group">
+            <h3>速度</h3>
+            <div className="tempo">
+              <button onClick={() => commitBpm(bpm - 4)} aria-label="慢一點">−</button>
+              <label>
+                <span className="tempo-note">♩ =</span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_BPM}
+                  max={MAX_BPM}
+                  value={bpmDraft ?? String(bpm)}
+                  onChange={(e) => setBpmDraft(e.target.value)}
+                  onBlur={() => bpmDraft !== null && commitBpm(Number(bpmDraft))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                    if (e.key === 'Escape') setBpmDraft(null);
+                  }}
+                  aria-label="練習速度（每分鐘四分音符數）"
+                />
+              </label>
+              <button onClick={() => commitBpm(bpm + 4)} aria-label="快一點">+</button>
+              {bpmOverride !== null && (
+                <button className="link" onClick={() => setBpmOverride(null)}>
+                  原速 {score.tempo}
+                </button>
+              )}
+            </div>
+            <p className="setting-note">只影響練習播放，不會改到譜上的速度。節拍器有自己的速度。</p>
+          </section>
+
+          <section className="setting-group">
+            <h3>調性</h3>
+            <div className="transpose">
+              <button onClick={() => transposeBy(-1)} aria-label="降半音">♭</button>
+              {origKey ? (
+                <select
+                  value={(((origKey.pc + score.transpose) % 12) + 12) % 12}
+                  onChange={(e) => pickKey(Number(e.target.value))}
+                  aria-label="選擇調性"
+                >
+                  {keyOptions(origKey.minor).map((k) => (
+                    <option key={k.pc} value={k.pc}>
+                      {k.label}
+                      {k.pc === origKey.pc ? '（原調）' : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span>{score.key}</span>
+              )}
+              <button onClick={() => transposeBy(1)} aria-label="升半音">♯</button>
+              {score.transpose !== 0 && (
+                <small title="跟原調相差的半音數">
+                  {score.transpose > 0 ? '+' : ''}
+                  {score.transpose}
+                </small>
+              )}
+            </div>
+            <p className="setting-note">轉調會寫進譜裡（transpose），分享出去的連結也會是新的調。</p>
+          </section>
+
+          </>
+        )}
+
+        {settingsTab === 'voices' && (
+          <>
+          {score.voices.length > 1 && (
+            <section className="setting-group">
+              <h3>分部譜</h3>
+              <p className="setting-note">點開勾選。勾到的聲部會變成上面的標籤，譜和播放都只留這些。</p>
+              <PartMenu
+                voices={score.voices.map((v) => v.name)}
+                parts={scoreParts}
+                activeId={partVoices ? partId : null}
+                picked={partVoices}
+                onAll={() => choosePart(null)}
+                onNone={() => chooseVoices([])}
+                onSaved={choosePart}
+                onToggle={togglePartVoice}
+                onSave={(label) => {
+                  if (!partVoices) return;
+                  const part: PartScore = {
+                    id: newPartId(),
+                    name: label,
+                    voices: partVoices.map((i) => score.voices[i].name),
+                  };
+                  setPartStore((prev) => {
+                    const next = { ...prev, [scoreId]: [...(prev[scoreId] ?? []), part] };
+                    savePartStore(next);
+                    return next;
+                  });
+                  choosePart(part.id);
                 }}
-                aria-label="練習速度（每分鐘四分音符數）"
+                onDelete={(id) => {
+                  setPartStore((prev) => {
+                    const next = { ...prev, [scoreId]: (prev[scoreId] ?? []).filter((p) => p.id !== id) };
+                    savePartStore(next);
+                    return next;
+                  });
+                  if (partId === id) choosePart(null);
+                }}
               />
-            </label>
-            <button onClick={() => commitBpm(bpm + 4)} aria-label="快一點">+</button>
-            {bpmOverride !== null && (
-              <button className="link" onClick={() => setBpmOverride(null)}>
-                原速 {score.tempo}
-              </button>
+            </section>
+          )}
+
+          <section className="setting-group">
+            <div className="group-head">
+              <h3>聲部</h3>
+              <button className="link" onClick={resetMix}>音量全部還原</button>
+            </div>
+            {hasTransposing && (
+              <label className="check">
+                <input type="checkbox" checked={concert} onChange={(e) => setConcert(e.target.checked)} />
+                譜面顯示實際音高（指揮總譜）
+              </label>
             )}
-          </div>
-          <p className="setting-note">只影響練習播放，不會改到譜上的速度。節拍器有自己的速度。</p>
-        </section>
+            {score.voices.map((v, i) => {
+              const p = practice[i] ?? DEFAULT_PRACTICE;
+              return (
+                <div className="voice-card" key={i}>
+                  <div className="voice-head">
+                    <div className="voice-name">{v.name}</div>
+                    {score.voices.length > 1 && (
+                      <button
+                        className={confirmVoice === i ? 'link-danger confirm' : 'link-danger'}
+                        onClick={() => (confirmVoice === i ? deleteVoice(i) : setConfirmVoice(i))}
+                        onBlur={() => setConfirmVoice((c) => (c === i ? null : c))}
+                        title="刪除這個聲部（可以復原）"
+                      >
+                        {confirmVoice === i ? '確定刪除？' : '刪除聲部'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="voice-fields">
+                    <label>
+                      樂器
+                      <select value={v.instrument} onChange={(e) => pickInstrument(i, e.target.value)}>
+                        {instrumentGroups().map(([group, list]) => (
+                          <optgroup key={group} label={group}>
+                            {list.map((inst) => (
+                              <option key={inst.id} value={inst.id}>{inst.label}</option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      樂器調
+                      <select value={v.transposition} onChange={(e) => pickTransposition(i, e.target.value)}>
+                        {TRANSPOSITIONS.map((t) => (
+                          <option key={t.id} value={t.id}>{t.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <div className="voice-mix">
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={p.volume}
+                      onChange={(e) => updatePractice(i, { volume: Number(e.target.value) })}
+                      aria-label={`${v.name} 音量`}
+                    />
+                    <button
+                      className={p.solo ? 'toggle on' : 'toggle'}
+                      onClick={() => updatePractice(i, { solo: !p.solo })}
+                      title="只聽這個聲部，其他聲部先關掉（可以同時選好幾部）"
+                    >
+                      只聽這部
+                    </button>
+                    <button
+                      className={p.muted ? 'toggle on' : 'toggle'}
+                      onClick={() => updatePractice(i, { muted: !p.muted })}
+                      title="關掉這個聲部"
+                    >
+                      靜音
+                    </button>
+                    <button className="toggle" onClick={() => focusVoice(i)} title="這個聲部大聲，其他聲部變小聲">
+                      加強這部
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </section>
 
-        <section className="setting-group">
-          <h3>調性</h3>
-          <div className="transpose">
-            <button onClick={() => transposeBy(-1)} aria-label="降半音">♭</button>
-            {origKey ? (
-              <select
-                value={(((origKey.pc + score.transpose) % 12) + 12) % 12}
-                onChange={(e) => pickKey(Number(e.target.value))}
-                aria-label="選擇調性"
-              >
-                {keyOptions(origKey.minor).map((k) => (
-                  <option key={k.pc} value={k.pc}>
-                    {k.label}
-                    {k.pc === origKey.pc ? '（原調）' : ''}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span>{score.key}</span>
-            )}
-            <button onClick={() => transposeBy(1)} aria-label="升半音">♯</button>
-            {score.transpose !== 0 && (
-              <small title="跟原調相差的半音數">
-                {score.transpose > 0 ? '+' : ''}
-                {score.transpose}
-              </small>
-            )}
-          </div>
-          <p className="setting-note">轉調會寫進譜裡（transpose），分享出去的連結也會是新的調。</p>
-        </section>
+          </>
+        )}
 
-        <section className="setting-group">
-          <h3>外觀</h3>
-          <div className="segmented" role="group" aria-label="外觀">
-            {THEME_OPTIONS.map((o) => (
-              <button
-                key={o.id}
-                className={theme === o.id ? 'on' : ''}
-                aria-pressed={theme === o.id}
-                onClick={() => setTheme(o.id)}
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
-          <p className="setting-note">「自動」會跟著系統的深色／淺色設定。</p>
-        </section>
-
-        <section className="setting-group">
-          <h3>小節數</h3>
-          <div className="segmented" role="group" aria-label="小節數">
-            {BAR_OPTIONS.map((o) => (
-              <button
-                key={o.id}
-                className={barNumbers === o.id ? 'on' : ''}
-                aria-pressed={barNumbers === o.id}
-                onClick={() => setBarNumbers(o.id)}
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <section className="setting-group">
-          <h3>每行幾小節</h3>
-          <div className="segmented" role="group" aria-label="每行幾小節">
-            {(
-              [
-                { id: 'auto', label: '自動', on: layout === 'auto', pick: (): Layout => 'auto' },
-                {
-                  id: 'fixed',
-                  label: '固定',
-                  on: typeof layout === 'number',
-                  pick: (): Layout => (typeof layout === 'number' ? layout : 4),
-                },
-                { id: 'source', label: '照原始文字', on: layout === 'source', pick: (): Layout => 'source' },
-              ] as const
-            ).map((o) => (
-              <button key={o.id} className={o.on ? 'on' : ''} aria-pressed={o.on} onClick={() => setLayout(o.pick())}>
-                {o.label}
-              </button>
-            ))}
-          </div>
-          {typeof layout === 'number' && (
-            <div className="segmented small layout-counts" role="group" aria-label="每行小節數">
-              {LAYOUT_COUNTS.map((n) => (
-                <button key={n} className={layout === n ? 'on' : ''} aria-pressed={layout === n} onClick={() => setLayout(n)}>
-                  {n}
+        {settingsTab === 'layout' && (
+          <>
+          <section className="setting-group">
+            <h3>外觀</h3>
+            <div className="segmented" role="group" aria-label="外觀">
+              {THEME_OPTIONS.map((o) => (
+                <button
+                  key={o.id}
+                  className={theme === o.id ? 'on' : ''}
+                  aria-pressed={theme === o.id}
+                  onClick={() => setTheme(o.id)}
+                >
+                  {o.label}
                 </button>
               ))}
             </div>
-          )}
-          {layout === 'auto' && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13, color: 'var(--muted)' }}>
-              版面寬度
-              <div className="segmented small" role="group" aria-label="版面寬度">
-                {(
-                  [
-                    { id: 'center', label: '置中' },
-                    { id: 'full', label: '全寬' },
-                  ] as const
-                ).map((o) => (
-                  <button
-                    key={o.id}
-                    className={pageWidth === o.id ? 'on' : ''}
-                    aria-pressed={pageWidth === o.id}
-                    onClick={() => setPageWidth(o.id)}
-                  >
-                    {o.label}
+            <p className="setting-note">「自動」會跟著系統的深色／淺色設定。</p>
+          </section>
+
+          <section className="setting-group">
+            <h3>小節數</h3>
+            <div className="segmented" role="group" aria-label="小節數">
+              {BAR_OPTIONS.map((o) => (
+                <button
+                  key={o.id}
+                  className={barNumbers === o.id ? 'on' : ''}
+                  aria-pressed={barNumbers === o.id}
+                  onClick={() => setBarNumbers(o.id)}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="setting-group">
+            <h3>每行幾小節</h3>
+            <div className="segmented" role="group" aria-label="每行幾小節">
+              {(
+                [
+                  { id: 'auto', label: '自動', on: layout === 'auto', pick: (): Layout => 'auto' },
+                  {
+                    id: 'fixed',
+                    label: '固定',
+                    on: typeof layout === 'number',
+                    pick: (): Layout => (typeof layout === 'number' ? layout : 4),
+                  },
+                  { id: 'source', label: '照原始文字', on: layout === 'source', pick: (): Layout => 'source' },
+                ] as const
+              ).map((o) => (
+                <button key={o.id} className={o.on ? 'on' : ''} aria-pressed={o.on} onClick={() => setLayout(o.pick())}>
+                  {o.label}
+                </button>
+              ))}
+            </div>
+            {typeof layout === 'number' && (
+              <div className="segmented small layout-counts" role="group" aria-label="每行小節數">
+                {LAYOUT_COUNTS.map((n) => (
+                  <button key={n} className={layout === n ? 'on' : ''} aria-pressed={layout === n} onClick={() => setLayout(n)}>
+                    {n}
                   </button>
                 ))}
               </div>
-            </div>
-          )}
-          <p className="setting-note">
-            {layout === 'auto'
-              ? pageWidth === 'center'
-                ? '依螢幕寬度自動排，譜集中在中間比較好讀；想一行多放幾小節可以選「全寬」。'
-                : '依螢幕寬度自動排，用滿整個視窗，一行放得下最多小節。'
-              : layout === 'source'
-                ? '原始文字裡一行音符，就是譜上的一行。'
-                : `每行固定 ${layout} 小節；太擠時可以縮小或改用「自動」。`}
-          </p>
-        </section>
-
-        {score.voices.length > 1 && (
-          <section className="setting-group">
-            <h3>分部譜</h3>
-            <p className="setting-note">點開勾選。勾到的聲部會變成上面的標籤，譜和播放都只留這些。</p>
-            <PartMenu
-              voices={score.voices.map((v) => v.name)}
-              parts={scoreParts}
-              activeId={partVoices ? partId : null}
-              picked={partVoices}
-              onAll={() => choosePart(null)}
-              onNone={() => chooseVoices([])}
-              onSaved={choosePart}
-              onToggle={togglePartVoice}
-              onSave={(label) => {
-                if (!partVoices) return;
-                const part: PartScore = {
-                  id: newPartId(),
-                  name: label,
-                  voices: partVoices.map((i) => score.voices[i].name),
-                };
-                setPartStore((prev) => {
-                  const next = { ...prev, [scoreId]: [...(prev[scoreId] ?? []), part] };
-                  savePartStore(next);
-                  return next;
-                });
-                choosePart(part.id);
-              }}
-              onDelete={(id) => {
-                setPartStore((prev) => {
-                  const next = { ...prev, [scoreId]: (prev[scoreId] ?? []).filter((p) => p.id !== id) };
-                  savePartStore(next);
-                  return next;
-                });
-                if (partId === id) choosePart(null);
-              }}
-            />
-          </section>
-        )}
-
-        <section className="setting-group">
-          <div className="group-head">
-            <h3>聲部</h3>
-            <button className="link" onClick={resetMix}>音量全部還原</button>
-          </div>
-          {hasTransposing && (
-            <label className="check">
-              <input type="checkbox" checked={concert} onChange={(e) => setConcert(e.target.checked)} />
-              譜面顯示實際音高（指揮總譜）
-            </label>
-          )}
-          {score.voices.map((v, i) => {
-            const p = practice[i] ?? DEFAULT_PRACTICE;
-            return (
-              <div className="voice-card" key={i}>
-                <div className="voice-head">
-                  <div className="voice-name">{v.name}</div>
-                  {score.voices.length > 1 && (
+            )}
+            {layout === 'auto' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13, color: 'var(--muted)' }}>
+                版面寬度
+                <div className="segmented small" role="group" aria-label="版面寬度">
+                  {(
+                    [
+                      { id: 'center', label: '置中' },
+                      { id: 'full', label: '全寬' },
+                    ] as const
+                  ).map((o) => (
                     <button
-                      className={confirmVoice === i ? 'link-danger confirm' : 'link-danger'}
-                      onClick={() => (confirmVoice === i ? deleteVoice(i) : setConfirmVoice(i))}
-                      onBlur={() => setConfirmVoice((c) => (c === i ? null : c))}
-                      title="刪除這個聲部（可以復原）"
+                      key={o.id}
+                      className={pageWidth === o.id ? 'on' : ''}
+                      aria-pressed={pageWidth === o.id}
+                      onClick={() => setPageWidth(o.id)}
                     >
-                      {confirmVoice === i ? '確定刪除？' : '刪除聲部'}
+                      {o.label}
                     </button>
-                  )}
-                </div>
-                <div className="voice-fields">
-                  <label>
-                    樂器
-                    <select value={v.instrument} onChange={(e) => pickInstrument(i, e.target.value)}>
-                      {instrumentGroups().map(([group, list]) => (
-                        <optgroup key={group} label={group}>
-                          {list.map((inst) => (
-                            <option key={inst.id} value={inst.id}>{inst.label}</option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    樂器調
-                    <select value={v.transposition} onChange={(e) => pickTransposition(i, e.target.value)}>
-                      {TRANSPOSITIONS.map((t) => (
-                        <option key={t.id} value={t.id}>{t.label}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                <div className="voice-mix">
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={p.volume}
-                    onChange={(e) => updatePractice(i, { volume: Number(e.target.value) })}
-                    aria-label={`${v.name} 音量`}
-                  />
-                  <button
-                    className={p.solo ? 'toggle on' : 'toggle'}
-                    onClick={() => updatePractice(i, { solo: !p.solo })}
-                    title="只聽這個聲部，其他聲部先關掉（可以同時選好幾部）"
-                  >
-                    只聽這部
-                  </button>
-                  <button
-                    className={p.muted ? 'toggle on' : 'toggle'}
-                    onClick={() => updatePractice(i, { muted: !p.muted })}
-                    title="關掉這個聲部"
-                  >
-                    靜音
-                  </button>
-                  <button className="toggle" onClick={() => focusVoice(i)} title="這個聲部大聲，其他聲部變小聲">
-                    加強這部
-                  </button>
+                  ))}
                 </div>
               </div>
-            );
-          })}
-        </section>
+            )}
+            <p className="setting-note">
+              {layout === 'auto'
+                ? pageWidth === 'center'
+                  ? '依螢幕寬度自動排，譜集中在中間比較好讀；想一行多放幾小節可以選「全寬」。'
+                  : '依螢幕寬度自動排，用滿整個視窗，一行放得下最多小節。'
+                : layout === 'source'
+                  ? '原始文字裡一行音符，就是譜上的一行。'
+                  : `每行固定 ${layout} 小節；太擠時可以縮小或改用「自動」。`}
+            </p>
+          </section>
 
-        <section className="setting-group about">
-          <h3>關於與聯絡</h3>
-          <p className="setting-note">
-            Legato：看五線譜、分聲部練習。由 {CONTACT_NAME} 製作；有問題、建議或想合作，歡迎來信：
-          </p>
-          <a className="contact" href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Legato 意見回饋')}`}>
-            ✉ {CONTACT_EMAIL}
-          </a>
-        </section>
+          </>
+        )}
 
-        <details className="source-fold">
-          <summary>原始文字</summary>
-          <p className="setting-note">這是這份譜的底稿，平常不用打開。改譜直接在五線譜上點音符就好。</p>
-          {warnings}
-          <textarea
-            className="source-box"
-            value={src}
-            onChange={(e) => setSrc(e.target.value)}
-            spellCheck={false}
-            wrap="off"
-            aria-label="原始文字"
-          />
-        </details>
+        {settingsTab === 'more' && (
+          <>
+          <details className="source-fold">
+            <summary>原始文字</summary>
+            <p className="setting-note">這是這份譜的底稿，平常不用打開。改譜直接在五線譜上點音符就好。</p>
+            {warnings}
+            <textarea
+              className="source-box"
+              value={src}
+              onChange={(e) => setSrc(e.target.value)}
+              spellCheck={false}
+              wrap="off"
+              aria-label="原始文字"
+            />
+          </details>
+
+          </>
+        )}
       </Drawer>
 
       <ExportDialog
@@ -3059,10 +3117,6 @@ export default function App() {
         src={exportOther?.src ?? src}
         selection={exportOther ? null : activeRange}
         tempo={exportOther ? undefined : bpm}
-        onCopyLink={(s) => void copyShare(s)}
-        sharing={sharing}
-        shareExpiry={shareExpiry}
-        onShareExpiry={setShareExpiry}
         onMessage={setToast}
       />
 

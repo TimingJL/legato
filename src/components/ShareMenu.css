@@ -1,4 +1,4 @@
-/* The share button's menu (and the same link-lifetime choice in the export dialog). */
+/* The share button's menu. */
 .share-menu {
   position: fixed;
   z-index: 40;
@@ -35,13 +35,6 @@
   margin: 0;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--muted);
-}
-.share-expiry {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
   color: var(--muted);
 }
 .share-menu-link {
