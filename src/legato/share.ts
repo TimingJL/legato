@@ -1,7 +1,16 @@
-// Share links. A short score travels inside the link itself, in the URL hash
-// (#z=…, deflate-compressed; plain base64 #s=… links from before still open),
-// so it never touches a server. A score too long for that is stored on the
-// site (Vercel Blob, see api/share.ts) and the link is just /s/<id>.
+// Share links: the score is stored on the site (Vercel Blob, see api/share.ts)
+// and the link is just /s/<id>. If that fails, the score goes inside the link
+// itself, in the URL hash (#z=…, deflate-compressed); those links, and plain
+// base64 #s=… ones from before, still open.
+
+import {
+  DEFAULT_EXPIRY,
+  expiryOf,
+  expiryTime,
+  isShareExpiry,
+  shareId,
+  type ShareExpiry,
+} from './shareExpiry';
 
 /** Links longer than this may get cut off when pasted into chat apps like LINE. */
 export const LONG_LINK = 4000;
@@ -76,20 +85,82 @@ export function sharedScoreId(): string | null {
   return window.location.pathname.match(SHORT_PATH)?.[1] ?? null;
 }
 
+// Links this browser has already made (their ids). An id comes from the
+// contents and the rounded closing time (as on the server, shareExpiry.ts), so
+// sharing the same score for the same time again needs no request at all.
+const SHARED_KEY = 'legato:shared-ids';
+const EXPIRY_KEY = 'legato:share-expiry';
+
+export interface SharedLink {
+  url: string;
+  /** When the link closes (ms), or null for a link carrying the score itself (never closes). */
+  expiresAt: number | null;
+}
+
+/** The link lifetime chosen last time. */
+export function savedExpiry(): ShareExpiry {
+  try {
+    const x = localStorage.getItem(EXPIRY_KEY);
+    return isShareExpiry(x) ? x : DEFAULT_EXPIRY;
+  } catch {
+    return DEFAULT_EXPIRY;
+  }
+}
+
+export function saveExpiry(x: ShareExpiry) {
+  try {
+    localStorage.setItem(EXPIRY_KEY, x);
+  } catch {
+    // Only a convenience.
+  }
+}
+
+async function idOf(src: string, expiresAt: number): Promise<string | null> {
+  if (!crypto?.subtle) return null;
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(src)));
+  return shareId(toBase64Url(digest), expiresAt);
+}
+
+function sharedIds(): string[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(SHARED_KEY) ?? '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberShared(id: string) {
+  try {
+    // Keep the ones still open, newest first.
+    const open = sharedIds().filter((x) => x !== id && (expiryOf(x) ?? Infinity) > Date.now());
+    localStorage.setItem(SHARED_KEY, JSON.stringify([id, ...open].slice(0, 300)));
+  } catch {
+    // Storage full or blocked: only means asking the server next time.
+  }
+}
+
+const linkTo = (id: string) => new URL(`/s/${id}`, window.location.origin).toString();
+
 /** Store the score on the site; returns its short link. */
-async function shortUrl(src: string): Promise<string> {
+async function shortUrl(src: string, expiry: ShareExpiry): Promise<SharedLink> {
+  const known = await idOf(src, expiryTime(expiry));
+  if (known && sharedIds().includes(known)) return { url: linkTo(known), expiresAt: expiryOf(known) };
   const res = await fetch('/api/share', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ src }),
+    body: JSON.stringify({ src, expiry }),
   });
-  const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+  const body = (await res.json().catch(() => ({}))) as { id?: string; expiresAt?: number; error?: string };
   if (!res.ok || !body.id) throw new Error(body.error || `分享服務回應 ${res.status}`);
-  return new URL(`/s/${body.id}`, window.location.origin).toString();
+  rememberShared(body.id);
+  return { url: linkTo(body.id), expiresAt: body.expiresAt ?? expiryOf(body.id) };
 }
 
 /** Fetch the score behind a short link. */
 export async function scoreFromShortLink(id: string): Promise<string> {
+  const closes = expiryOf(id);
+  if (closes !== null && Date.now() > closes) throw new Error('這個分享連結已經過期了，請對方重新分享一次。');
   const res = await fetch(`/api/share?id=${encodeURIComponent(id)}`);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -106,38 +177,43 @@ async function hashUrl(src: string): Promise<string> {
 }
 
 /**
- * The share link: the score in the link when that stays short enough for chat
- * apps, otherwise a short link to a stored copy. If the site can't store it
- * (offline, or the service isn't set up), the long link is still returned.
+ * The share link: a short link to a copy stored for `expiry`. If the site
+ * can't store it (offline, or the service is down), a link carrying the score
+ * itself.
  */
-export async function shareUrl(src: string): Promise<string> {
-  const inline = await hashUrl(src);
-  if (inline.length <= LONG_LINK) return inline;
-  try {
-    return await shortUrl(src);
-  } catch (e) {
-    console.warn('[share] short link failed, using the long one:', e);
-    return inline;
-  }
+export function shareUrl(src: string, expiry: ShareExpiry = savedExpiry()): Promise<SharedLink> {
+  // Pressing share again while the link is still being made waits for the same one.
+  const key = `${expiry}\0${src}`;
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+  const p = shortUrl(src, expiry)
+    .catch(async (e) => {
+      console.warn('[share] short link failed, using a link with the score in it:', e);
+      return { url: await hashUrl(src), expiresAt: null };
+    })
+    .finally(() => inFlight.delete(key));
+  inFlight.set(key, p);
+  return p;
 }
+const inFlight = new Map<string, Promise<SharedLink>>();
 
 /**
  * Copy the share link. The clipboard gets a pending link right away, because
  * Safari refuses clipboard writes that start after an await.
  */
-export async function copyShareUrl(src: string): Promise<string> {
-  const pending = shareUrl(src);
+export async function copyShareUrl(src: string, expiry: ShareExpiry = savedExpiry()): Promise<SharedLink> {
+  const pending = shareUrl(src, expiry);
   if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
     try {
       await navigator.clipboard.write([
-        new ClipboardItem({ 'text/plain': pending.then((u) => new Blob([u], { type: 'text/plain' })) }),
+        new ClipboardItem({ 'text/plain': pending.then((l) => new Blob([l.url], { type: 'text/plain' })) }),
       ]);
       return pending;
     } catch {
       // Fall through to writeText (older Chrome without promise support in ClipboardItem).
     }
   }
-  const url = await pending;
-  await navigator.clipboard.writeText(url);
-  return url;
+  const link = await pending;
+  await navigator.clipboard.writeText(link.url);
+  return link;
 }

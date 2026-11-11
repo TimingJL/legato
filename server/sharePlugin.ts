@@ -34,9 +34,8 @@ const middleware: Connect.NextHandleFunction = async (req, res, next) => {
   if (url.pathname !== '/api/share') return next();
   try {
     if (req.method === 'POST') {
-      const body = JSON.parse(await readBody(req)) as { src?: unknown };
-      const id = await saveScore(body?.src, { allowLocal: true });
-      return send(res, 200, JSON.stringify({ id }));
+      const body = JSON.parse(await readBody(req)) as { src?: unknown; expiry?: unknown };
+      return send(res, 200, JSON.stringify(await saveScore(body?.src, { allowLocal: true, expiry: body?.expiry })));
     }
     if (req.method === 'GET') {
       const src = await loadScore(url.searchParams.get('id') ?? '', { allowLocal: true });

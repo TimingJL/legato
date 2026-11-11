@@ -45,6 +45,22 @@ export const DownloadIcon = () => (
   </svg>
 );
 
+// A curved arrow going forward, like Facebook's "share" (an arrow out of a box looks like upload).
+export const ShareIcon = () => (
+  <svg {...base}>
+    <path d="M14 5l7 7-7 7" />
+    <path d="M21 12h-9a8 8 0 0 0-8 8" />
+  </svg>
+);
+
+export const MoreIcon = () => (
+  <svg {...base}>
+    <circle cx="5" cy="12" r="1.3" fill="currentColor" />
+    <circle cx="12" cy="12" r="1.3" fill="currentColor" />
+    <circle cx="19" cy="12" r="1.3" fill="currentColor" />
+  </svg>
+);
+
 export const PlayIcon = () => (
   <svg {...base} fill="currentColor" stroke="none">
     <path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" />

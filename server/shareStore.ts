@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DEFAULT_EXPIRY, expiryOf, expiryTime, isShareExpiry, shareId } from '../src/legato/shareExpiry.js';
 
 export class ShareError extends Error {
   status: number;
@@ -32,37 +33,59 @@ export function isShareId(id: string): boolean {
   return ID_RE.test(id);
 }
 
-function idOf(src: string): string {
-  return createHash('sha256').update(src).digest('base64url').slice(0, 12);
-}
+const DAY = 24 * 60 * 60 * 1000;
 
-/** Store a score; returns its id. */
-export async function saveScore(src: unknown, { allowLocal }: { allowLocal: boolean }): Promise<string> {
+/** Store a score for a while (1h / 1d / 1w); returns its id and when the link closes. */
+export async function saveScore(
+  src: unknown,
+  { allowLocal, expiry }: { allowLocal: boolean; expiry?: unknown },
+): Promise<{ id: string; expiresAt: number }> {
   if (typeof src !== 'string' || !src.trim()) throw new ShareError(400, '沒有收到譜的內容。');
   if (Buffer.byteLength(src, 'utf8') > MAX_SCORE_BYTES) throw new ShareError(413, '這份譜太大，無法用短網址分享。');
   // Only scores: a title line or a voice heading.
   if (!/^#{1,2} /m.test(src)) throw new ShareError(400, '這不是 Legato 的譜。');
 
-  const id = idOf(src);
+  // The id comes from the contents and the (rounded) closing time: if it's
+  // stored already, it's this very score, open just as long.
+  const expiresAt = expiryTime(isShareExpiry(expiry) ? expiry : DEFAULT_EXPIRY);
+  const id = shareId(createHash('sha256').update(src).digest('base64url'), expiresAt);
+  // Blob deletes it by itself a day after the link closes (whole days, 1 at least).
+  const ttlDays = Math.min(730, Math.max(1, Math.ceil((expiresAt - Date.now()) / DAY) + 1));
   if (useBlob()) {
-    const { put } = await import('@vercel/blob');
-    await put(pathOf(id), src, {
-      access: ACCESS,
-      addRandomSuffix: false,
-      allowOverwrite: true, // same contents, same id: rewriting it is harmless
-      contentType: 'text/plain; charset=utf-8',
-    });
-    return id;
+    const { head, put, BlobNotFoundError } = await import('@vercel/blob');
+    try {
+      await head(pathOf(id));
+      return { id, expiresAt }; // shared before: don't store it again
+    } catch (e) {
+      if (!(e instanceof BlobNotFoundError)) throw e;
+    }
+    try {
+      await put(pathOf(id), src, {
+        access: ACCESS,
+        addRandomSuffix: false,
+        allowOverwrite: false,
+        contentType: 'text/plain; charset=utf-8',
+        ttlDays,
+      });
+    } catch (e) {
+      // Two people sharing the same score at the same moment: the other one stored it.
+      if (!/already exists/i.test((e as Error).message)) throw e;
+    }
+    return { id, expiresAt };
   }
   if (!allowLocal) throw new ShareError(503, '短網址分享還沒設定好（缺少 Vercel Blob）。');
   await mkdir(LOCAL_DIR, { recursive: true });
-  await writeFile(join(LOCAL_DIR, `${id}.txt`), src, 'utf8');
-  return id;
+  await writeFile(join(LOCAL_DIR, `${id}.txt`), src, { encoding: 'utf8', flag: 'wx' }).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== 'EEXIST') throw e;
+  });
+  return { id, expiresAt };
 }
 
 /** Read a stored score, or null if there is none with this id. */
 export async function loadScore(id: string, { allowLocal }: { allowLocal: boolean }): Promise<string | null> {
   if (!isShareId(id)) return null;
+  const closes = expiryOf(id);
+  if (closes !== null && Date.now() > closes) throw new ShareError(410, '這個分享連結已經過期了，請對方重新分享一次。');
   if (useBlob()) {
     const { get } = await import('@vercel/blob');
     const found = await get(pathOf(id), { access: ACCESS }).catch(() => null);

@@ -7,6 +7,7 @@ import { ExportDialog } from './components/ExportDialog';
 import { DRUMS, drumByKey, drumByStep, drumStep, isDrums } from './legato/drums';
 import {
   DownloadIcon,
+  ShareIcon,
   FocusIcon,
   GearIcon,
   MenuIcon,
@@ -19,7 +20,21 @@ import {
 } from './components/Icons';
 import { findInstrument, instrumentGroups } from './legato/instruments';
 import { Player, type VoiceMix } from './legato/player';
-import { copyShareUrl, hasSharedScore, LONG_LINK, scoreFromLocation, scoreFromShortLink, sharedScoreId, shareUrl } from './legato/share';
+import {
+  copyShareUrl,
+  hasSharedScore,
+  LONG_LINK,
+  saveExpiry,
+  savedExpiry,
+  scoreFromLocation,
+  scoreFromShortLink,
+  sharedScoreId,
+  shareUrl,
+  type SharedLink,
+} from './legato/share';
+import { formatExpiry, type ShareExpiry } from './legato/shareExpiry';
+import { ShareMenu } from './components/ShareMenu';
+import { MoreMenu } from './components/MoreMenu';
 import { keyName, keyOptions, parseKey, transposeTo } from './legato/keys';
 import { DEFAULT_TRANSPOSITION, TRANSPOSITIONS } from './legato/transpositions';
 import {
@@ -143,6 +158,20 @@ const DEFAULT_STAFFWIDTH = 740;
 const ZOOM_KEY = 'legato:zoom-v2';
 const ZOOM_STEPS = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const PANE_FRACTION_AT_100 = 0.5;
+/**
+ * How wide a "fit the screen" page gets, in CSS pixels: centred, a comfortable
+ * reading width; full, the whole window (up to where lines get hard to follow).
+ */
+type PageWidth = 'center' | 'full';
+const PAGE_WIDTH_KEY = 'legato:page-width';
+const PAGE_MAX_WIDTH: Record<PageWidth, number> = { center: 1100, full: 1800 };
+function initialPageWidth(): PageWidth {
+  try {
+    return localStorage.getItem(PAGE_WIDTH_KEY) === 'full' ? 'full' : 'center';
+  } catch {
+    return 'center';
+  }
+}
 
 function initialZoom(): number {
   try {
@@ -265,6 +294,15 @@ export default function App() {
   const [concert, setConcert] = useState(false);
   const [barNumbers, setBarNumbers] = useState<BarNumbers>(initialBars);
   const [layout, setLayout] = useState<Layout>(initialLayout);
+  const [pageWidth, setPageWidthState] = useState<PageWidth>(initialPageWidth);
+  const setPageWidth = (w: PageWidth) => {
+    setPageWidthState(w);
+    try {
+      localStorage.setItem(PAGE_WIDTH_KEY, w);
+    } catch {
+      /* storage unavailable */
+    }
+  };
   // With the "fit the screen" layout: how wide to draw a line (SVG units at 100%).
   const [fitWidth, setFitWidth] = useState(DEFAULT_STAFFWIDTH);
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
@@ -1821,20 +1859,68 @@ export default function App() {
   const pickTransposition = (i: number, id: string) =>
     setSrc((s) => setVoiceAttr(s, i, 'in', id === 'C' ? null : id));
 
-  const copyShare = async (from = src) => {
-    const long = (url: string) =>
-      url.length > LONG_LINK
-        ? `，但短網址服務現在用不了，這條連結很長（${url.length.toLocaleString()} 字），用 LINE 傳可能會被截斷。建議改用下載的「Legato 檔」傳檔案。`
-        : '';
+  // Sharing: a short link that stays open for the chosen time. One at a time:
+  // pressing again while a link is being made does nothing.
+  const [sharing, setSharing] = useState(false);
+  const sharingRef = useRef(false);
+  const [shareExpiry, setShareExpiryState] = useState<ShareExpiry>(savedExpiry);
+  const setShareExpiry = (x: ShareExpiry) => {
+    setShareExpiryState(x);
+    saveExpiry(x);
+  };
+  const [shareMenu, setShareMenu] = useState<{ left: number; top: number } | null>(null);
+  // The last link made, shown in the share menu while it's for this score and lifetime.
+  const [lastLink, setLastLink] = useState<(SharedLink & { src: string; expiry: ShareExpiry }) | null>(null);
+
+  const once = async (job: () => Promise<void>) => {
+    if (sharingRef.current) return;
+    sharingRef.current = true;
+    setSharing(true);
     try {
-      const url = await copyShareUrl(from);
-      setToast(`分享連結已複製${long(url)}`);
-    } catch {
-      const url = await shareUrl(from);
-      window.history.replaceState(null, '', url);
-      setToast(`連結已放到網址列，請手動複製${long(url)}`);
+      await job();
+    } finally {
+      sharingRef.current = false;
+      setSharing(false);
     }
   };
+
+  const closesNote = (link: SharedLink) =>
+    link.expiresAt !== null
+      ? `，${formatExpiry(link.expiresAt)} 前有效`
+      : link.url.length > LONG_LINK
+        ? `，但短網址服務現在用不了，這條連結很長（${link.url.length.toLocaleString()} 字），用 LINE 傳可能會被截斷。建議改用下載的「Legato 檔」傳檔案。`
+        : '（短網址服務現在用不了，這是把譜放在連結裡的版本，不會過期）';
+
+  const copyShare = (from = src, expiry = shareExpiry) =>
+    once(async () => {
+      try {
+        const link = await copyShareUrl(from, expiry);
+        setLastLink({ ...link, src: from, expiry });
+        setToast(`分享連結已複製${closesNote(link)}`);
+      } catch {
+        const link = await shareUrl(from, expiry);
+        setLastLink({ ...link, src: from, expiry });
+        window.history.replaceState(null, '', link.url);
+        setToast(`連結已放到網址列，請手動複製${closesNote(link)}`);
+      }
+    });
+
+  // The phone's share sheet (where there is one); otherwise copy the link.
+  const nativeShare = (expiry = shareExpiry) =>
+    once(async () => {
+      try {
+        const link = await shareUrl(src, expiry);
+        setLastLink({ ...link, src, expiry });
+        await navigator.share({ title: score.title || 'Legato', url: link.url });
+        return;
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') return; // closed the share sheet
+      }
+      // The browser refused (e.g. it wanted a fresher tap): copy instead.
+      sharingRef.current = false;
+      await copyShare(src, expiry);
+    });
+  const canNativeShare = typeof navigator.share === 'function' && window.matchMedia('(pointer: coarse)').matches;
 
   const hasTransposing = score.voices.some((v) => v.transposition !== 'C');
 
@@ -2271,7 +2357,7 @@ export default function App() {
             </button>
           )}
           <button
-            className="icon"
+            className="icon desk-only"
             onClick={() => setTheme(effectiveTheme(theme) === 'dark' ? 'light' : 'dark')}
             aria-label={effectiveTheme(theme) === 'dark' ? '切換成淺色模式' : '切換成深色模式'}
             title={effectiveTheme(theme) === 'dark' ? '切換成淺色模式' : '切換成深色模式'}
@@ -2279,7 +2365,21 @@ export default function App() {
             {effectiveTheme(theme) === 'dark' ? <SunIcon /> : <MoonIcon />}
           </button>
           <button
-            className="icon"
+            className="icon desk-only"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setShareMenu((m) => (m ? null : { left: r.right, top: r.bottom + 6 }));
+            }}
+            aria-expanded={!!shareMenu}
+            disabled={sharing}
+            aria-busy={sharing}
+            aria-label="分享"
+            title="分享這份譜"
+          >
+            <ShareIcon />
+          </button>
+          <button
+            className="icon desk-only"
             onClick={() => {
               setExportOther(null);
               setExportOpen(true);
@@ -2289,7 +2389,17 @@ export default function App() {
           >
             <DownloadIcon />
           </button>
-          <button className="icon" onClick={() => setSettingsOpen(true)} aria-label="設定" title="設定">
+          {/* Phones: share, download and the theme fold into one menu. */}
+          <MoreMenu
+            dark={effectiveTheme(theme) === 'dark'}
+            onShare={(at) => setShareMenu(at)}
+            onDownload={() => {
+              setExportOther(null);
+              setExportOpen(true);
+            }}
+            onTheme={() => setTheme(effectiveTheme(theme) === 'dark' ? 'light' : 'dark')}
+          />
+          <button className="icon nav-settings" onClick={() => setSettingsOpen(true)} aria-label="設定" title="設定">
             <GearIcon />
           </button>
         </div>
@@ -2433,7 +2543,14 @@ export default function App() {
           {/* abcjs rewrites the style of the element it renders into, so zoom goes on a wrapper. */}
           <div
             className="score"
-            style={{ width: `${(layout === 'auto' ? 1 : zoom) * (narrow ? 1 : PANE_FRACTION_AT_100) * 100}%` }}
+            style={
+              layout === 'auto'
+                ? // "Fit the screen" fills the pane up to the chosen page width: a line
+                  // holds as many measures as there is room for, and only gets fewer
+                  // once the window itself is narrower than that.
+                  { width: '100%', maxWidth: PAGE_MAX_WIDTH[pageWidth] }
+                : { width: `${zoom * (narrow ? 1 : PANE_FRACTION_AT_100) * 100}%` }
+            }
           >
             {partVoices != null && partVoices.length > 0 && (
               <p className="part-mark">
@@ -2492,6 +2609,20 @@ export default function App() {
         )}
       </main>
 
+      {shareMenu && (
+        <ShareMenu
+          at={shareMenu}
+          expiry={shareExpiry}
+          onExpiry={setShareExpiry}
+          busy={sharing}
+          canNativeShare={canNativeShare}
+          link={lastLink && lastLink.src === src && lastLink.expiry === shareExpiry ? lastLink : null}
+          closesNote={(l) => (l.expiresAt !== null ? `${formatExpiry(l.expiresAt)} 前有效` : '不會過期（短網址服務現在用不了）')}
+          onCopy={() => void copyShare()}
+          onShare={() => void nativeShare()}
+          onClose={() => setShareMenu(null)}
+        />
+      )}
       {voiceMenu && score.voices[voiceMenu.voice] && (
         <VoiceMenu
           key={`${voiceMenu.voice}:${score.voices[voiceMenu.voice].name}`}
@@ -2741,9 +2872,33 @@ export default function App() {
               ))}
             </div>
           )}
+          {layout === 'auto' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13, color: 'var(--muted)' }}>
+              版面寬度
+              <div className="segmented small" role="group" aria-label="版面寬度">
+                {(
+                  [
+                    { id: 'center', label: '置中' },
+                    { id: 'full', label: '全寬' },
+                  ] as const
+                ).map((o) => (
+                  <button
+                    key={o.id}
+                    className={pageWidth === o.id ? 'on' : ''}
+                    aria-pressed={pageWidth === o.id}
+                    onClick={() => setPageWidth(o.id)}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <p className="setting-note">
             {layout === 'auto'
-              ? '依螢幕寬度自動排，放大縮小時會重新排。'
+              ? pageWidth === 'center'
+                ? '依螢幕寬度自動排，譜集中在中間比較好讀；想一行多放幾小節可以選「全寬」。'
+                : '依螢幕寬度自動排，用滿整個視窗，一行放得下最多小節。'
               : layout === 'source'
                 ? '原始文字裡一行音符，就是譜上的一行。'
                 : `每行固定 ${layout} 小節；太擠時可以縮小或改用「自動」。`}
@@ -2905,6 +3060,9 @@ export default function App() {
         selection={exportOther ? null : activeRange}
         tempo={exportOther ? undefined : bpm}
         onCopyLink={(s) => void copyShare(s)}
+        sharing={sharing}
+        shareExpiry={shareExpiry}
+        onShareExpiry={setShareExpiry}
         onMessage={setToast}
       />
 

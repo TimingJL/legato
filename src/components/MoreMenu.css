@@ -1,0 +1,47 @@
+/* Top-bar buttons that fold into the "⋯" menu on phones (same breakpoint as the topbar's own). */
+.mobile-only {
+  display: none;
+}
+@media (max-width: 800px) {
+  .desk-only {
+    display: none !important;
+  }
+  .mobile-only {
+    display: block;
+  }
+}
+.more-menu {
+  position: relative;
+}
+.more-menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.18);
+}
+.more-menu-list button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+}
+.more-menu-list button:hover,
+.more-menu-list button:active {
+  background: var(--hover);
+}

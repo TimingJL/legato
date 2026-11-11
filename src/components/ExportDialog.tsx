@@ -3,6 +3,8 @@ import { canShareFile, fileTitle, safeName, saveFile, shareScoreFile } from '../
 import { exportInfo, toMidi, toMusicXml, toStandardAbc } from '../legato/export';
 import { toMp3 } from '../legato/audioExport';
 import { scoreTitle } from '../legato/library';
+import { SHARE_EXPIRIES, type ShareExpiry } from '../legato/shareExpiry';
+import './ShareMenu.css';
 
 type Format = 'mp3' | 'legato' | 'musicxml' | 'midi' | 'abc';
 
@@ -42,6 +44,11 @@ export function ExportDialog(props: {
   /** The tempo the score is being played at (quarter notes per minute). */
   tempo?: number;
   onCopyLink: (src: string) => void;
+  /** A share link is being made: the button waits. */
+  sharing?: boolean;
+  /** How long a share link stays open. */
+  shareExpiry: ShareExpiry;
+  onShareExpiry: (x: ShareExpiry) => void;
   onMessage: (text: string) => void;
 }) {
   const { open, onClose, src, selection, onMessage } = props;
@@ -345,9 +352,26 @@ export function ExportDialog(props: {
 
           <section className="share-row">
             <h3>或是直接分享</h3>
+            <div className="share-expiry">
+              連結有效
+              <div className="segmented small" role="radiogroup" aria-label="連結有效期限">
+                {SHARE_EXPIRIES.map((x) => (
+                  <button
+                    key={x.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={props.shareExpiry === x.id}
+                    className={props.shareExpiry === x.id ? 'on' : ''}
+                    onClick={() => props.onShareExpiry(x.id)}
+                  >
+                    {x.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="share-file">
-              <button className="ghost" onClick={() => props.onCopyLink(src)}>
-                🔗 複製分享連結
+              <button className="ghost" onClick={() => props.onCopyLink(src)} disabled={props.sharing}>
+                {props.sharing ? '產生連結中…' : '🔗 複製分享連結'}
               </button>
               {canShareFile() && (
                 <button className="ghost" onClick={() => void shareScoreFile(src)}>
@@ -356,7 +380,7 @@ export function ExportDialog(props: {
               )}
             </div>
             <p className="setting-note">
-              對方打開連結，譜就會加到他的譜庫。短的譜直接放在連結裡；長的譜會存一份在 Legato 網站上，換成一條短網址，拿到連結的人都打得開。
+              分享時會存一份在 Legato 網站上，換成一條短網址，期限內拿到連結的人都打得開；對方打開後，譜就存進他的譜庫，之後不受期限影響。
             </p>
           </section>
         </div>

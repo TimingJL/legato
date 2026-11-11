@@ -1,0 +1,65 @@
+/* The share button's menu (and the same link-lifetime choice in the export dialog). */
+.share-menu {
+  position: fixed;
+  z-index: 40;
+  width: 270px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.18);
+}
+.share-menu-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+.share-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.share-menu-actions {
+  display: flex;
+  gap: 8px;
+}
+.share-menu-actions button {
+  flex: 1;
+}
+.share-menu-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.share-expiry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.share-menu-link {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.share-menu-link input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--text);
+  font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.share-menu-closes {
+  font-size: 12px;
+  color: var(--accent-ink);
+}

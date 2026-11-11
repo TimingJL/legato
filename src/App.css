@@ -721,6 +721,13 @@ button.add-project {
   z-index: 20;
 }
 
+/* The tempo chip already opens settings. The gear is the same door, so it
+   only shows on narrow screens, where that chip is hidden. */
+@media (min-width: 801px) {
+  button.icon.nav-settings {
+    display: none;
+  }
+}
 @media (max-width: 800px) {
   .app {
     height: auto;
