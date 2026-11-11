@@ -1,3 +1,4 @@
+import { t as tr } from '../i18n';
 // How long a short share link stays open. Shared by the site (choosing) and the
 // server (storing and checking), so both work out the same link.
 //
@@ -8,9 +9,9 @@
 export type ShareExpiry = '1h' | '1d' | '1w';
 
 export const SHARE_EXPIRIES: { id: ShareExpiry; label: string }[] = [
-  { id: '1h', label: '1 小時' },
-  { id: '1d', label: '1 天' },
-  { id: '1w', label: '1 週' },
+  { id: '1h', label: tr("1 小時") },
+  { id: '1d', label: tr("1 天") },
+  { id: '1w', label: tr("1 週") },
 ];
 
 export const DEFAULT_EXPIRY: ShareExpiry = '1h';

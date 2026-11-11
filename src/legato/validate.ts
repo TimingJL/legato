@@ -2,6 +2,8 @@
 // doesn't match the meter, and voices with different measure counts.
 import abcjs from 'abcjs';
 import { parseLegato } from './format';
+import { t as tr } from '../i18n';
+
 
 export interface ScoreIssue {
   voice?: string;
@@ -25,7 +27,7 @@ export function checkScore(src: string): ScoreIssue[] {
   try {
     [tune] = abcjs.parseOnly(abc);
   } catch (e) {
-    return [...issues, { message: `無法解析：${(e as Error).message}` }];
+    return [...issues, { message: tr("無法解析：{message}", { message: (e as Error).message }) }];
   }
   for (const w of tune.warnings ?? []) issues.push({ message: String(w).replace(/<[^>]+>/g, '') });
 
@@ -81,14 +83,14 @@ export function checkScore(src: string): ScoreIssue[] {
       issues.push({
         voice: score.voices[vi].name,
         measure: i + 1,
-        message: `第 ${i + 1} 小節是 ${beats(len)} 拍，拍號 ${score.meter} 應該是 ${beats(expected)} 拍`,
+        message: tr("第 {p0} 小節是 {p1} 拍，拍號 {meter} 應該是 {p3} 拍", { p0: i + 1, p1: beats(len), meter: score.meter, p3: beats(expected) }),
       });
     });
   });
 
   if (new Set(counts).size > 1) {
     issues.push({
-      message: `各聲部的小節數不一致：${score.voices.map((v, i) => `${v.name} ${counts[i]}`).join('、')}`,
+      message: tr("各聲部的小節數不一致：{join}", { join: score.voices.map((v, i) => `${v.name} ${counts[i]}`).join('、') }),
     });
   }
   return issues;

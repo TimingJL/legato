@@ -11,6 +11,8 @@ import {
   shareId,
   type ShareExpiry,
 } from './shareExpiry';
+import { t as tr } from '../i18n';
+
 
 /** Links longer than this may get cut off when pasted into chat apps like LINE. */
 export const LONG_LINK = 4000;
@@ -152,7 +154,7 @@ async function shortUrl(src: string, expiry: ShareExpiry): Promise<SharedLink> {
     body: JSON.stringify({ src, expiry }),
   });
   const body = (await res.json().catch(() => ({}))) as { id?: string; expiresAt?: number; error?: string };
-  if (!res.ok || !body.id) throw new Error(body.error || `分享服務回應 ${res.status}`);
+  if (!res.ok || !body.id) throw new Error(body.error || tr("分享服務回應 {status}", { status: res.status }));
   rememberShared(body.id);
   return { url: linkTo(body.id), expiresAt: body.expiresAt ?? expiryOf(body.id) };
 }
@@ -160,11 +162,11 @@ async function shortUrl(src: string, expiry: ShareExpiry): Promise<SharedLink> {
 /** Fetch the score behind a short link. */
 export async function scoreFromShortLink(id: string): Promise<string> {
   const closes = expiryOf(id);
-  if (closes !== null && Date.now() > closes) throw new Error('這個分享連結已經過期了，請對方重新分享一次。');
+  if (closes !== null && Date.now() > closes) throw new Error(tr("這個分享連結已經過期了，請對方重新分享一次。"));
   const res = await fetch(`/api/share?id=${encodeURIComponent(id)}`);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error || '這個分享連結打不開。');
+    throw new Error(body.error || tr("這個分享連結打不開。"));
   }
   return res.text();
 }

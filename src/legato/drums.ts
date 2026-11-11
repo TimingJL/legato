@@ -1,3 +1,4 @@
+import { t as tr } from '../i18n';
 // Drum kit for percussion parts. Each drum sits on its own staff position
 // (standard drum notation on a percussion clef), plays a General MIDI drum
 // sound in abcjs, and maps to a sample of the LinnDrum (LM-2) kit for playback.
@@ -17,15 +18,15 @@ export interface Drum {
 }
 
 export const DRUMS: Drum[] = [
-  { n: 1, label: '大鼓', abc: 'F', gm: 36, sample: 'kick' },
-  { n: 2, label: '小鼓', abc: 'c', gm: 38, sample: 'snare-m' },
-  { n: 3, label: '腳踏鈸', abc: 'g', gm: 42, head: 'x', sample: 'hhclosed' },
-  { n: 4, label: '高音鼓', abc: 'e', gm: 50, sample: 'tom-h' },
-  { n: 5, label: '中音鼓', abc: 'd', gm: 47, sample: 'tom-m' },
-  { n: 6, label: '落地鼓', abc: 'A', gm: 43, sample: 'tom-l' },
-  { n: 7, label: '碎音鈸', abc: 'a', gm: 49, head: 'x', sample: 'crash' },
-  { n: 8, label: '疊音鈸', abc: 'f', gm: 51, head: 'x', sample: 'ride' },
-  { n: 9, label: '開放腳踏鈸', abc: 'b', gm: 46, head: 'x', sample: 'hhopen' },
+  { n: 1, label: tr("大鼓"), abc: 'F', gm: 36, sample: 'kick' },
+  { n: 2, label: tr("小鼓"), abc: 'c', gm: 38, sample: 'snare-m' },
+  { n: 3, label: tr("腳踏鈸"), abc: 'g', gm: 42, head: 'x', sample: 'hhclosed' },
+  { n: 4, label: tr("高音鼓"), abc: 'e', gm: 50, sample: 'tom-h' },
+  { n: 5, label: tr("中音鼓"), abc: 'd', gm: 47, sample: 'tom-m' },
+  { n: 6, label: tr("落地鼓"), abc: 'A', gm: 43, sample: 'tom-l' },
+  { n: 7, label: tr("碎音鈸"), abc: 'a', gm: 49, head: 'x', sample: 'crash' },
+  { n: 8, label: tr("疊音鈸"), abc: 'f', gm: 51, head: 'x', sample: 'ride' },
+  { n: 9, label: tr("開放腳踏鈸"), abc: 'b', gm: 46, head: 'x', sample: 'hhopen' },
 ];
 
 export const DRUM_INSTRUMENT = 'drums';

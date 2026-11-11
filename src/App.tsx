@@ -83,6 +83,8 @@ import { ScoreInfoDialog } from './components/ScoreInfoDialog';
 import { fixWrappedFields } from './legato/abcFix';
 import * as E from './legato/edit';
 import './App.css';
+import { lang, setLang, t as tr } from './i18n';
+
 
 const MIN_BPM = 20;
 
@@ -109,16 +111,16 @@ function initialLibrary(): Library {
 }
 
 const THEME_OPTIONS: { id: ThemeChoice; label: string }[] = [
-  { id: 'system', label: '自動' },
-  { id: 'light', label: '淺色' },
-  { id: 'dark', label: '深色' },
+  { id: 'system', label: tr("自動") },
+  { id: 'light', label: tr("淺色") },
+  { id: 'dark', label: tr("深色") },
 ];
 
 const BARS_KEY = 'legato:barnumbers';
 const BAR_OPTIONS: { id: BarNumbers; label: string }[] = [
-  { id: 'every', label: '每小節' },
-  { id: 'line', label: '每行開頭' },
-  { id: 'none', label: '不顯示' },
+  { id: 'every', label: tr("每小節") },
+  { id: 'line', label: tr("每行開頭") },
+  { id: 'none', label: tr("不顯示") },
 ];
 
 // How measures are laid out in lines: fit the screen, as the text is written, or N per line.
@@ -166,10 +168,10 @@ type PageWidth = 'center' | 'full';
 /** The settings drawer is split into tabs: playing, the voices, how the page looks, the source text. */
 type SettingsTab = 'practice' | 'voices' | 'layout' | 'more';
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
-  { id: 'practice', label: '播放' },
-  { id: 'voices', label: '聲部' },
-  { id: 'layout', label: '版面' },
-  { id: 'more', label: '原始文字' },
+  { id: 'practice', label: tr("播放") },
+  { id: 'voices', label: tr("聲部") },
+  { id: 'layout', label: tr("版面") },
+  { id: 'more', label: tr("原始文字") },
 ];
 const SETTINGS_TAB_KEY = 'legato:settings-tab';
 function initialSettingsTab(): SettingsTab {
@@ -251,17 +253,17 @@ function patchJob(
   if (mode === 'replace') {
     const from = wholeNumber(fromRaw);
     const to = wholeNumber(toRaw);
-    if (from === null || to === null) return { ok: false, reason: '請填要取代第幾小節到第幾小節。' };
-    if (total < 1) return { ok: false, reason: '這份譜還沒有小節，可以改成插入。' };
-    if (from < 1 || to > total) return { ok: false, reason: `這份譜只有 ${total} 小節。` };
-    if (to < from) return { ok: false, reason: '開始的小節要在結束的小節前面。' };
+    if (from === null || to === null) return { ok: false, reason: tr("請填要取代第幾小節到第幾小節。") };
+    if (total < 1) return { ok: false, reason: tr("這份譜還沒有小節，可以改成插入。") };
+    if (from < 1 || to > total) return { ok: false, reason: tr("這份譜只有 {total} 小節。", { total: total }) };
+    if (to < from) return { ok: false, reason: tr("開始的小節要在結束的小節前面。") };
     return { ok: true, job: { mode: 'replace', from, to } };
   }
   if (where === 'start') return { ok: true, job: { mode: 'insert', at: 1, where } };
   if (where === 'end') return { ok: true, job: { mode: 'insert', at: total + 1, where } };
   const at = wholeNumber(beforeRaw);
-  if (at === null) return { ok: false, reason: '請填要插在第幾小節之前。' };
-  if (at < 1 || at > total + 1) return { ok: false, reason: `請填 1 到 ${total + 1}。${total + 1} 就是最後面。` };
+  if (at === null) return { ok: false, reason: tr("請填要插在第幾小節之前。") };
+  if (at < 1 || at > total + 1) return { ok: false, reason: tr("請填 1 到 {p0}。{p1} 就是最後面。", { p0: total + 1, p1: total + 1 }) };
   return { ok: true, job: { mode: 'insert', at, where } };
 }
 
@@ -279,13 +281,13 @@ type VoiceMapPrompt = {
 };
 
 const CLEF_LABEL: Record<string, string> = {
-  treble: '高音譜號',
-  bass: '低音譜號',
-  alto: '中音譜號',
-  tenor: '次中音譜號',
-  'treble-8': '高音譜號（低八度）',
-  'bass-8': '低音譜號（低八度）',
-  perc: '打擊',
+  treble: tr("高音譜號"),
+  bass: tr("低音譜號"),
+  alto: tr("中音譜號"),
+  tenor: tr("次中音譜號"),
+  'treble-8': tr("高音譜號（低八度）"),
+  'bass-8': tr("低音譜號（低八度）"),
+  perc: tr("打擊"),
 };
 
 function clefLabel(clef: string): string {
@@ -294,11 +296,11 @@ function clefLabel(clef: string): string {
 
 function patchWhere(job: PatchJob): string {
   if (job.mode === 'replace') {
-    return `取代${job.from === job.to ? `第 ${job.from} 小節` : `第 ${job.from}–${job.to} 小節`}`;
+    return tr("取代{p0}", { p0: job.from === job.to ? tr("第 {from} 小節", { from: job.from }) : tr("第 {from}–{to} 小節", { from: job.from, to: job.to }) });
   }
-  if (job.where === 'start') return '插在最前面';
-  if (job.where === 'end') return '插在最後面';
-  return `插在第 ${job.at} 小節之前`;
+  if (job.where === 'start') return tr("插在最前面");
+  if (job.where === 'end') return tr("插在最後面");
+  return tr("插在第 {at} 小節之前", { at: job.at });
 }
 
 export default function App() {
@@ -555,7 +557,7 @@ export default function App() {
       clearHash();
       void reading.then((shared) => {
         if (shared) setLib((l) => actions.addScore(l, l.current.projectId, shared));
-        else setToast('這個分享連結打不開，可能被截斷了。請對方改傳檔案。');
+        else setToast(tr("這個分享連結打不開，可能被截斷了。請對方改傳檔案。"));
       });
     };
     onHash();
@@ -566,9 +568,9 @@ export default function App() {
       scoreFromShortLink(id)
         .then((shared) => {
           setLib((l) => actions.addScore(l, l.current.projectId, shared));
-          setToast('已把分享的譜加到你的譜庫');
+          setToast(tr("已把分享的譜加到你的譜庫"));
         })
-        .catch((e: Error) => setToast(e.message));
+        .catch((e: Error) => setToast(tr(e.message)));
     }
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -969,7 +971,7 @@ export default function App() {
         });
       } catch (err) {
         setLoading(false);
-        setToast(`載入音色失敗：${(err as Error).message}`);
+        setToast(tr("載入音色失敗：{message}", { message: (err as Error).message }));
         return;
       }
       // Stopped, or another play started, while the instruments loaded.
@@ -1096,7 +1098,7 @@ export default function App() {
     if (!activeRange) return;
     const result = deleteMeasures(src, activeRange.from, activeRange.to);
     if (!result.ok) {
-      setToast(result.reason);
+      setToast(tr(result.reason));
       return;
     }
     if (playing) halt();
@@ -1109,8 +1111,8 @@ export default function App() {
     setRange(null);
     setExtendNext(false);
     setPausedAt(null);
-    const span = activeRange.from === activeRange.to ? `第 ${activeRange.from} 小節` : `第 ${activeRange.from}–${activeRange.to} 小節`;
-    setToast(`已刪除${span}。`);
+    const span = activeRange.from === activeRange.to ? tr("第 {from} 小節", { from: activeRange.from }) : tr("第 {from}–{to} 小節", { from: activeRange.from, to: activeRange.to });
+    setToast(tr("已刪除{span}。", { span: span }));
   };
 
   // A click on the score's empty space (not on a note) lets go of everything:
@@ -1298,7 +1300,7 @@ export default function App() {
     // so a melody can be typed straight through; at the end it adds new notes.
     degree: (n: number) => {
       if (!curSel) {
-        setToast('先點一個音，或按「＋」新增一個音');
+        setToast(tr("先點一個音，或按「＋」新增一個音"));
         return;
       }
       // Drum parts: the digit picks a drum (its staff position) instead of a scale degree.
@@ -1324,7 +1326,7 @@ export default function App() {
       const inst = score.voices[curSel?.voice ?? 0]?.instrument ?? 'piano';
       if (!playing) void player().preview(curSel?.voice ?? 0, inst, midi).catch(() => {});
       if (!curSel) {
-        setToast('先點一個音，或按「＋」新增一個音');
+        setToast(tr("先點一個音，或按「＋」新增一個音"));
         return;
       }
       if (selDrums) return;
@@ -1412,11 +1414,11 @@ export default function App() {
       const inst = findInstrument(id);
       if (!inst) return;
       const names = new Set(score.voices.map((v) => v.name));
-      let name = inst.label.replace(/（.*）/, '');
-      for (let n = 2; names.has(name); n++) name = `${inst.label.replace(/（.*）/, '')} ${n}`;
+      let name = inst.label.replace(/\s*[（(].*[）)]\s*/, '');
+      for (let n = 2; names.has(name); n++) name = `${inst.label.replace(/\s*[（(].*[）)]\s*/, '')} ${n}`;
       const r = E.addVoice(env, { name, instrument: id, clef: inst.clef, transposition: DEFAULT_TRANSPOSITION[id] });
       apply(r);
-      setToast(`已新增聲部「${name}」`);
+      setToast(tr("已新增聲部「{name}」", { name: name }));
     },
     removeVoice: () => curSel && deleteVoice(curSel.voice),
     keyFrom: (key: string | null) => {
@@ -1425,7 +1427,7 @@ export default function App() {
       const r = E.setKeyFrom(env, m, key, curSel);
       if (!r) return;
       apply(r);
-      setToast(key ? `從第 ${m} 小節開始改成 ${key.replace('b', '♭').replace('#', '♯')} 的調號` : `已取消第 ${m} 小節的換調`);
+      setToast(key ? tr("從第 {m} 小節開始改成 {replace} 的調號", { m: m, replace: key.replace('b', '♭').replace('#', '♯') }) : tr("已取消第 {m} 小節的換調", { m: m }));
     },
     undo,
     redo,
@@ -1454,7 +1456,7 @@ export default function App() {
     apply({ src: removeVoice(src, i), sel: null });
     setPractice((prev) => withRows(prev).filter((_, j) => j !== i));
     setConfirmVoice(null);
-    setToast(`已刪除聲部「${v.name}」，按 ⌘Z / Ctrl+Z 可以復原`);
+    setToast(tr("已刪除聲部「{name}」，按 ⌘Z / Ctrl+Z 可以復原", { name: v.name }));
   }
 
   const DUR_KEYS: Record<string, number> = { w: 1, h: 1 / 2, q: 1 / 4, e: 1 / 8, s: 1 / 16 };
@@ -1912,22 +1914,22 @@ export default function App() {
 
   const closesNote = (link: SharedLink) =>
     link.expiresAt !== null
-      ? `，${formatExpiry(link.expiresAt)} 前有效`
+      ? tr("，{p0} 前有效", { p0: formatExpiry(link.expiresAt) })
       : link.url.length > LONG_LINK
-        ? `，但短網址服務現在用不了，這條連結很長（${link.url.length.toLocaleString()} 字），用 LINE 傳可能會被截斷。建議改用下載的「Legato 檔」傳檔案。`
-        : '（短網址服務現在用不了，這是把譜放在連結裡的版本，不會過期）';
+        ? tr("，但短網址服務現在用不了，這條連結很長（{toLocaleString} 字），用 LINE 傳可能會被截斷。建議改用下載的「Legato 檔」傳檔案。", { toLocaleString: link.url.length.toLocaleString() })
+        : tr("（短網址服務現在用不了，這是把譜放在連結裡的版本，不會過期）");
 
   const copyShare = (from = src, expiry = shareExpiry) =>
     once(async () => {
       try {
         const link = await copyShareUrl(from, expiry);
         setLastLink({ ...link, src: from, expiry });
-        setToast(`分享連結已複製${closesNote(link)}`);
+        setToast(tr("分享連結已複製{p0}", { p0: closesNote(link) }));
       } catch {
         const link = await shareUrl(from, expiry);
         setLastLink({ ...link, src: from, expiry });
         window.history.replaceState(null, '', link.url);
-        setToast(`連結已放到網址列，請手動複製${closesNote(link)}`);
+        setToast(tr("連結已放到網址列，請手動複製{p0}", { p0: closesNote(link) }));
       }
     });
 
@@ -1971,11 +1973,11 @@ export default function App() {
     if (route === 'ai' && !import.meta.env.DEV) {
       patchRef.current = null;
       if (batch && batch.length > 1) {
-        setToast('線上版的 AI 轉換一次只能處理一個檔案。請改用自動辨識，或一次修正一頁。');
+        setToast(tr("線上版的 AI 轉換一次只能處理一個檔案。請改用自動辨識，或一次修正一頁。"));
         return;
       }
       setExternalOpen(true);
-      setToast(`照著步驟複製指令，再把《${files[0].name}》拖進 AI 對話`);
+      setToast(tr("照著步驟複製指令，再把《{name}》拖進 AI 對話", { name: files[0].name }));
       return;
     }
     if (batch) void runPatch(batch, route);
@@ -2013,7 +2015,7 @@ export default function App() {
       rememberScore();
       setSrc(result.src);
       setRange(null);
-      setToast(`已用匯入${patchWhere(patch)}，放進 ${result.brought} 小節。⌘Z 或 Ctrl+Z 可以復原。`);
+      setToast(tr("已用匯入{p0}，放進 {brought} 小節。⌘Z 或 Ctrl+Z 可以復原。", { p0: patchWhere(patch), brought: result.brought }));
       return true;
     }
     if (result.mappable) {
@@ -2030,20 +2032,20 @@ export default function App() {
       return true;
     }
     setLib((l) => actions.addScore(l, l.current.projectId, text));
-    setToast(`${result.reason}已另外存成一份新的譜。`);
+    setToast(tr("{reason}已另外存成一份新的譜。", { reason: result.reason }));
     return true;
   };
 
   const keepImported = (prompt: VoiceMapPrompt, reason = prompt.reason) => {
     setVoiceMap(null);
     setLib((l) => actions.addScore(l, l.current.projectId, prompt.text));
-    setToast(`${reason}已另外存成一份新的譜。`);
+    setToast(tr("{reason}已另外存成一份新的譜。", { reason: reason }));
   };
 
   const applyVoiceMap = () => {
     if (!voiceMap) return;
     if (!voiceMap.mapping.some((n) => n >= 0)) {
-      setToast('請至少對上一個聲部。');
+      setToast(tr("請至少對上一個聲部。"));
       return;
     }
     const result =
@@ -2058,7 +2060,7 @@ export default function App() {
     rememberScore();
     setSrc(result.src);
     setRange(null);
-    setToast(`已用匯入${patchWhere(voiceMap.job)}，放進 ${result.brought} 小節。⌘Z 或 Ctrl+Z 可以復原。`);
+    setToast(tr("已用匯入{p0}，放進 {brought} 小節。⌘Z 或 Ctrl+Z 可以復原。", { p0: patchWhere(voiceMap.job), brought: result.brought }));
   };
 
   useEffect(() => {
@@ -2068,7 +2070,7 @@ export default function App() {
       if (e.key !== 'Escape') return;
       setVoiceMap(null);
       setLib((l) => actions.addScore(l, l.current.projectId, prompt.text));
-      setToast(`${prompt.reason}已另外存成一份新的譜。`);
+      setToast(tr("{reason}已另外存成一份新的譜。", { reason: prompt.reason }));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -2086,7 +2088,7 @@ export default function App() {
     } catch (err) {
       setImporting(null);
       patchRef.current = null;
-      setToast(abort.signal.aborted ? `已取消辨識《${name}》` : (err as Error).message);
+      setToast(abort.signal.aborted ? tr("已取消辨識《{name}》", { name: name }) : tr((err as Error).message));
       return;
     } finally {
       importAbortRef.current = null;
@@ -2096,9 +2098,9 @@ export default function App() {
     keepModule(outcome.text);
     setLib((l) => actions.addScore(l, l.current.projectId, outcome.text));
     const n = headerNotes(outcome.text).length + parseLegato(outcome.text).errors.length;
-    const message = n ? `${outcome.message}（有 ${n} 個提醒）` : outcome.message;
-    setToast(message);
-    setToastAction(n ? { for: message, label: '查看', run: () => setNotesOpen(true) } : null);
+    const message = n ? tr("{message}（有 {n} 個提醒）", { message: outcome.message, n: n }) : outcome.message;
+    setToast(tr(message));
+    setToastAction(n ? { for: message, label: tr("查看"), run: () => setNotesOpen(true) } : null);
   };
 
   const runPatch = async (files: File[], route?: Route) => {
@@ -2109,7 +2111,7 @@ export default function App() {
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        setImporting(files.length > 1 ? `第 ${i + 1}/${files.length} 個《${file.name}》` : file.name);
+        setImporting(files.length > 1 ? tr("第 {p0}/{length} 個《{name}》", { p0: i + 1, length: files.length, name: file.name }) : file.name);
         const outcome = await importFile(
           file,
           setImportProgress,
@@ -2121,7 +2123,7 @@ export default function App() {
     } catch (err) {
       setImporting(null);
       patchRef.current = null;
-      setToast(abort.signal.aborted ? '已取消辨識' : (err as Error).message);
+      setToast(abort.signal.aborted ? tr("已取消辨識") : tr((err as Error).message));
       return;
     } finally {
       importAbortRef.current = null;
@@ -2134,7 +2136,7 @@ export default function App() {
         patchRef.current = null;
         texts.forEach(keepModule);
         setLib((l) => texts.reduce((acc, part) => actions.addScore(acc, acc.current.projectId, part), l));
-        setToast(`${joined.reason}這 ${texts.length} 個檔案已另外各存成一份新的譜。`);
+        setToast(tr("{reason}這 {length} 個檔案已另外各存成一份新的譜。", { reason: joined.reason, length: texts.length }));
         return;
       }
       text = joined.src;
@@ -2147,7 +2149,7 @@ export default function App() {
     if (files.length === 0 || importing) return;
     const job = patchJob(patchMode, patchFrom, patchTo, insertWhere, insertBefore, totalMeasures);
     if (!job.ok) {
-      setToast(job.reason);
+      setToast(tr(job.reason));
       return;
     }
     patchRef.current = job.job;
@@ -2163,7 +2165,7 @@ export default function App() {
     if (importing) return;
     const job = patchJob(patchMode, patchFrom, patchTo, insertWhere, insertBefore, totalMeasures);
     if (!job.ok) {
-      setToast(job.reason);
+      setToast(tr(job.reason));
       return;
     }
     patchRef.current = job.job;
@@ -2289,12 +2291,12 @@ export default function App() {
       </ul>
     ) : null;
 
-  const playLabel = loading ? '載入音色中' : playing ? '暫停' : pausedAt !== null ? '繼續播放' : '播放';
+  const playLabel = loading ? tr("載入音色中") : playing ? tr("暫停") : pausedAt !== null ? tr("繼續播放") : tr("開始播放");
 
   return (
     <div className="app">
       <header className="topbar">
-        <button className="icon" onClick={() => setLibraryOpen(true)} aria-label="開啟譜庫" title="譜庫">
+        <button className="icon" onClick={() => setLibraryOpen(true)} aria-label={tr("開啟譜庫")} title={tr("譜庫")}>
           <MenuIcon />
         </button>
         <div className="brand">
@@ -2306,12 +2308,12 @@ export default function App() {
             onClick={() => (playing ? pause() : void play(pausedAt ?? undefined))}
             disabled={loading || !tune}
             aria-label={playLabel}
-            title={`${playLabel}${loading ? '' : '（空白鍵）'}`}
+            title={`${playLabel}${loading ? '' : tr("（空白鍵）")}`}
           >
             {loading ? <SpinnerIcon /> : playing ? <PauseIcon /> : <PlayIcon />}
           </button>
           {(playing || pausedAt !== null) && (
-            <button className="icon" onClick={stop} aria-label="停止" title="停止（回到開頭）">
+            <button className="icon" onClick={stop} aria-label={tr("停止")} title={tr("停止（回到開頭）")}>
               <StopIcon />
             </button>
           )}
@@ -2324,13 +2326,13 @@ export default function App() {
                 scrollToPlaying(false);
                 if (playing) setFollow(true);
               }}
-              aria-label="找到播放位置"
+              aria-label={tr("找到播放位置")}
               title={
                 follow && playing
-                  ? '跟著播放位置捲動中（再按一下停止跟隨）'
+                  ? tr("跟著播放位置捲動中（再按一下停止跟隨）")
                   : playing
-                    ? '找到播放位置，並自動跟著捲動'
-                    : '找到暫停的位置'
+                    ? tr("找到播放位置，並自動跟著捲動")
+                    : tr("找到暫停的位置")
               }
             >
               <FocusIcon />
@@ -2338,25 +2340,25 @@ export default function App() {
           )}
           {(playing || metroSolo) && place && (
             <span className="place" role="status">
-              第 {place.measure} 小節 · 第 {place.beat} 拍
+              {tr("第 {measure} 小節 · 第 {beat} 拍", { measure: place.measure, beat: place.beat })}
             </span>
           )}
-          <div className="chip-group" role="group" aria-label="節拍器">
+          <div className="chip-group" role="group" aria-label={tr("節拍器")}>
             <button
               className={metroOpen || metroSolo ? 'on' : ''}
               aria-pressed={metroOpen || metroSolo}
               onClick={() => setMetroOpen(true)}
-              title="打開單獨的節拍器"
+              title={tr("打開單獨的節拍器")}
             >
-              節拍器
+              {tr("節拍器")}
             </button>
             <button
               className={clickOn ? 'on' : ''}
               aria-pressed={clickOn}
               onClick={() => setClicks(!clickOn)}
-              title={clickOn ? '播放時一起打拍（再按一下關閉）' : '播放時一起打拍'}
+              title={clickOn ? tr("播放時一起打拍（再按一下關閉）") : tr("播放時一起打拍")}
             >
-              播放打拍
+              {tr("播放打拍")}
             </button>
           </div>
           <button
@@ -2366,7 +2368,7 @@ export default function App() {
               pickSettingsTab('practice');
               setSettingsOpen(true);
             }}
-            title="播放與聲部設定"
+            title={tr("播放與聲部設定")}
           >
             <span>♩ = {bpm}</span>
             <span className="sep">·</span>
@@ -2375,7 +2377,7 @@ export default function App() {
               <>
                 <span className="sep">·</span>
                 <span>
-                  第 {activeRange.from}–{activeRange.to} 小節{loopRange ? ' 🔁' : ''}
+                  {tr("第 {from}–{to} 小節", { from: activeRange.from, to: activeRange.to })}{loopRange ? ' 🔁' : ''}
                 </span>
               </>
             )}
@@ -2384,8 +2386,8 @@ export default function App() {
             <button
               className="icon notes-btn"
               onClick={() => setNotesOpen(true)}
-              aria-label={`${warnCount} 個提醒`}
-              title={`這份譜有 ${warnCount} 個提醒`}
+              aria-label={tr("{warnCount} 個提醒", { warnCount: warnCount })}
+              title={tr("這份譜有 {warnCount} 個提醒", { warnCount: warnCount })}
             >
               ⚠<span className="badge">{warnCount}</span>
             </button>
@@ -2393,10 +2395,18 @@ export default function App() {
           <button
             className="icon desk-only"
             onClick={() => setTheme(effectiveTheme(theme) === 'dark' ? 'light' : 'dark')}
-            aria-label={effectiveTheme(theme) === 'dark' ? '切換成淺色模式' : '切換成深色模式'}
-            title={effectiveTheme(theme) === 'dark' ? '切換成淺色模式' : '切換成深色模式'}
+            aria-label={effectiveTheme(theme) === 'dark' ? tr("切換成淺色模式") : tr("切換成深色模式")}
+            title={effectiveTheme(theme) === 'dark' ? tr("切換成淺色模式") : tr("切換成深色模式")}
           >
             {effectiveTheme(theme) === 'dark' ? <SunIcon /> : <MoonIcon />}
+          </button>
+          <button
+            className="icon lang-toggle desk-only"
+            onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
+            aria-label={lang === 'zh' ? 'English' : '中文'}
+            title={lang === 'zh' ? 'English' : '中文'}
+          >
+            {lang === 'zh' ? 'EN' : '中'}
           </button>
           <button
             className="icon desk-only"
@@ -2407,8 +2417,8 @@ export default function App() {
             aria-expanded={!!shareMenu}
             disabled={sharing}
             aria-busy={sharing}
-            aria-label="分享"
-            title="分享這份譜"
+            aria-label={tr("分享")}
+            title={tr("分享這份譜")}
           >
             <ShareIcon />
           </button>
@@ -2418,8 +2428,8 @@ export default function App() {
               setExportOther(null);
               setExportOpen(true);
             }}
-            aria-label="下載與匯出"
-            title="下載與匯出"
+            aria-label={tr("下載與匯出")}
+            title={tr("下載與匯出")}
           >
             <DownloadIcon />
           </button>
@@ -2432,8 +2442,10 @@ export default function App() {
               setExportOpen(true);
             }}
             onTheme={() => setTheme(effectiveTheme(theme) === 'dark' ? 'light' : 'dark')}
+            onLang={() => setLang(lang === 'zh' ? 'en' : 'zh')}
+            lang={lang}
           />
-          <button className="icon nav-settings" onClick={() => setSettingsOpen(true)} aria-label="設定" title="設定">
+          <button className="icon nav-settings" onClick={() => setSettingsOpen(true)} aria-label={tr("設定")} title={tr("設定")}>
             <GearIcon />
           </button>
         </div>
@@ -2458,36 +2470,37 @@ export default function App() {
             {activeRange ? (
               <div className="selection-bar" role="status">
                 <span className="sel-label">
-                  已選取第 {activeRange.from}
-                  {activeRange.to !== activeRange.from ? `–${activeRange.to}` : ''} 小節
+                  {activeRange.to !== activeRange.from
+                    ? tr("已選取第 {from}–{to} 小節", { from: activeRange.from, to: activeRange.to })
+                    : tr("已選取第 {from} 小節", { from: activeRange.from })}
                 </span>
-                <div className="segmented small" role="group" aria-label="播放方式">
+                <div className="segmented small" role="group" aria-label={tr("播放方式")}>
                   <button className={loopRange ? 'on' : ''} aria-pressed={loopRange} onClick={() => setLoopRange(true)}>
-                    🔁 循環播放
+                    {tr("🔁 循環播放")}
                   </button>
                   <button className={!loopRange ? 'on' : ''} aria-pressed={!loopRange} onClick={() => setLoopRange(false)}>
-                    播放一次
+                    {tr("播放一次")}
                   </button>
                 </div>
-                <button className="toggle" onClick={cutMeasures} title="刪除選取的小節（Delete）">
-                  刪除
+                <button className="toggle" onClick={cutMeasures} title={tr("刪除選取的小節（Delete）")}>
+                  {tr("刪除")}
                 </button>
-                <button className="toggle" onClick={clearSelection} aria-label="取消選取" title="取消選取（Esc）">
+                <button className="toggle" onClick={clearSelection} aria-label={tr("取消選取")} title={tr("取消選取（Esc）")}>
                   ✕
                 </button>
               </div>
             ) : caret && !editing ? (
               <div className="selection-bar" role="status">
-                <span className="sel-label caret-label">從第 {caret.measure} 小節開始</span>
+                <span className="sel-label caret-label">{tr("從第 {measure} 小節開始", { measure: caret.measure })}</span>
                 <button
                   className={extendNext ? 'toggle on' : 'toggle'}
                   aria-pressed={extendNext}
                   onClick={() => setExtendNext((v) => !v)}
-                  title="接著點另一個音，選取一段範圍（也可以按住 Shift 點）"
+                  title={tr("接著點另一個音，選取一段範圍（也可以按住 Shift 點）")}
                 >
-                  {extendNext ? '點結束的音…' : '選取範圍'}
+                  {extendNext ? tr("點結束的音…") : tr("選取範圍")}
                 </button>
-                <button className="toggle" onClick={() => setCaret(null)} aria-label="清除起點" title="清除起點（Esc）">
+                <button className="toggle" onClick={() => setCaret(null)} aria-label={tr("清除起點")} title={tr("清除起點（Esc）")}>
                   ✕
                 </button>
               </div>
@@ -2499,24 +2512,24 @@ export default function App() {
                   className="toggle"
                   onClick={undo}
                   disabled={undoRef.current.length === 0 || hist < 0}
-                  title="復原上一步（⌘Z 或 Ctrl+Z）"
+                  title={tr("復原上一步（⌘Z 或 Ctrl+Z）")}
                 >
-                  復原
+                  {tr("復原")}
                 </button>
                 <button
                   type="button"
                   className="toggle"
                   onClick={redo}
                   disabled={redoRef.current.length === 0 || hist < 0}
-                  title="重做（⌘⇧Z、Ctrl+Shift+Z 或 Ctrl+Y）"
+                  title={tr("重做（⌘⇧Z、Ctrl+Shift+Z 或 Ctrl+Y）")}
                 >
-                  重做
+                  {tr("重做")}
                 </button>
-                <button className="toggle" onClick={openPatch} disabled={importing !== null} title="匯入幾頁，取代一段或插入">
-                  用匯入修正
+                <button className="toggle" onClick={openPatch} disabled={importing !== null} title={tr("匯入幾頁，取代一段或插入")}>
+                  {tr("用匯入修正")}
                 </button>
-                <button className="toggle edit-toggle" onClick={startEditing} title="在譜上直接輸入與修改音符">
-                  ✎ 編輯
+                <button className="toggle edit-toggle" onClick={startEditing} title={tr("在譜上直接輸入與修改音符")}>
+                  {tr("✎ 編輯")}
                 </button>
               </div>
             )}
@@ -2527,14 +2540,12 @@ export default function App() {
                 decorations={E.decorations(env, curSel)}
                 status={
                   curSel
-                    ? `${score.voices[curSel.voice]?.name ?? ''} · 第 ${E.measureOf(env, curSel)} 小節${
-                        pending?.at === curSel.at && pending.voice === curSel.voice
-                          ? ' · 新的音：按數字決定音高'
+                    ? tr("{p0} · 第 {measureOf} 小節{p2}", { p0: score.voices[curSel.voice]?.name ?? '', measureOf: E.measureOf(env, curSel), p2: pending?.at === curSel.at && pending.voice === curSel.voice
+                          ? tr(" · 新的音：按數字決定音高")
                           : curSel.after
-                            ? ' · 最後面：按數字繼續往後寫'
-                            : ''
-                      }`
-                    : '點一個音來修改，或按「＋」在最後面新增'
+                            ? tr(" · 最後面：按數字繼續往後寫")
+                            : '' })
+                    : tr("點一個音來修改，或按「＋」在最後面新增")
                 }
                 canUndo={undoRef.current.length > 0}
                 canRedo={redoRef.current.length > 0}
@@ -2558,18 +2569,18 @@ export default function App() {
             )}
           </div>
           {/* Floating zoom control, bottom-right of the score. */}
-          <div className="zoom floating" role="group" aria-label="縮放">
-            <button onClick={() => setZoom((z) => stepZoom(z, -1))} disabled={zoom <= ZOOM_STEPS[0]} aria-label="縮小" title="縮小">
+          <div className="zoom floating" role="group" aria-label={tr("縮放")}>
+            <button onClick={() => setZoom((z) => stepZoom(z, -1))} disabled={zoom <= ZOOM_STEPS[0]} aria-label={tr("縮小")} title={tr("縮小")}>
               −
             </button>
-            <button className="zoom-level" onClick={() => setZoom(1)} title="回到 100%">
+            <button className="zoom-level" onClick={() => setZoom(1)} title={tr("回到 100%")}>
               {Math.round(zoom * 100)}%
             </button>
             <button
               onClick={() => setZoom((z) => stepZoom(z, 1))}
               disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
-              aria-label="放大"
-              title="放大"
+              aria-label={tr("放大")}
+              title={tr("放大")}
             >
               +
             </button>
@@ -2600,7 +2611,7 @@ export default function App() {
               }}
             />
           </div>
-          {partVoices != null && partVoices.length === 0 && <p className="part-empty">沒有選擇聲部。</p>}
+          {partVoices != null && partVoices.length === 0 && <p className="part-empty">{tr("沒有選擇聲部。")}</p>}
         </section>
         {editing && !selDrums && (
           <PianoKeys
@@ -2651,7 +2662,7 @@ export default function App() {
           busy={sharing}
           canNativeShare={canNativeShare}
           link={lastLink && lastLink.src === src && lastLink.expiry === shareExpiry ? lastLink : null}
-          closesNote={(l) => (l.expiresAt !== null ? `${formatExpiry(l.expiresAt)} 前有效` : '不會過期（短網址服務現在用不了）')}
+          closesNote={(l) => (l.expiresAt !== null ? tr("{p0} 前有效", { p0: formatExpiry(l.expiresAt) }) : tr("不會過期（短網址服務現在用不了）"))}
           onCopy={() => void copyShare()}
           onShare={() => void nativeShare()}
           onClose={() => setShareMenu(null)}
@@ -2684,7 +2695,7 @@ export default function App() {
               return rows;
             });
             setVoiceMenu(null);
-            setToast(`已複製成「${name}」${editing ? '' : '，按「編輯」就能修改'}`);
+            setToast(tr("已複製成「{name}」{p1}", { name: name, p1: editing ? '' : tr("，按「編輯」就能修改") }));
           }}
           canUp={voiceMenu.voice > 0}
           canDown={voiceMenu.voice < score.voices.length - 1}
@@ -2756,15 +2767,15 @@ export default function App() {
         onCreate={(text, message) => {
           keepModule(text);
           setLib((l) => actions.addScore(l, l.current.projectId, text));
-          setToast(message);
+          setToast(tr(message));
         }}
       />
 
       {dragging && (
         <div className="drop-zone" aria-hidden>
           <div className="drop-card">
-            <strong>放開就匯入</strong>
-            <span>MusicXML、ABC、Legato 文字檔、PDF 或照片</span>
+            <strong>{tr("放開就匯入")}</strong>
+            <span>{tr("MusicXML、ABC、Legato 文字檔、PDF 或照片")}</span>
           </div>
         </div>
       )}
@@ -2774,15 +2785,15 @@ export default function App() {
           <span className="spinner" aria-hidden />
           {importProgress
             ? `《${importing}》${importProgress}`
-            : `正在辨識《${importing}》，通常需要 1 到 3 分鐘…`}
+            : tr("正在辨識《{importing}》，通常需要 1 到 3 分鐘…", { importing: importing })}
           <button className="ghost small" onClick={() => importAbortRef.current?.abort()}>
-            取消
+            {tr("取消")}
           </button>
         </div>
       )}
 
-      <Drawer side="right" open={settingsOpen} onClose={() => setSettingsOpen(false)} title="設定">
-        <div className="settings-tabs" role="tablist" aria-label="設定分類">
+      <Drawer side="right" open={settingsOpen} onClose={() => setSettingsOpen(false)} title={tr("設定")}>
+        <div className="settings-tabs" role="tablist" aria-label={tr("設定分類")}>
           {SETTINGS_TABS.map((t) => (
             <button
               key={t.id}
@@ -2799,9 +2810,9 @@ export default function App() {
         {settingsTab === 'practice' && (
           <>
           <section className="setting-group">
-            <h3>速度</h3>
+            <h3>{tr("速度")}</h3>
             <div className="tempo">
-              <button onClick={() => commitBpm(bpm - 4)} aria-label="慢一點">−</button>
+              <button onClick={() => commitBpm(bpm - 4)} aria-label={tr("慢一點")}>−</button>
               <label>
                 <span className="tempo-note">♩ =</span>
                 <input
@@ -2816,48 +2827,48 @@ export default function App() {
                     if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
                     if (e.key === 'Escape') setBpmDraft(null);
                   }}
-                  aria-label="練習速度（每分鐘四分音符數）"
+                  aria-label={tr("練習速度（每分鐘四分音符數）")}
                 />
               </label>
-              <button onClick={() => commitBpm(bpm + 4)} aria-label="快一點">+</button>
+              <button onClick={() => commitBpm(bpm + 4)} aria-label={tr("快一點")}>+</button>
               {bpmOverride !== null && (
                 <button className="link" onClick={() => setBpmOverride(null)}>
-                  原速 {score.tempo}
+                  {tr("原速")} {score.tempo}
                 </button>
               )}
             </div>
-            <p className="setting-note">只影響練習播放，不會改到譜上的速度。節拍器有自己的速度。</p>
+            <p className="setting-note">{tr("只影響練習播放，不會改到譜上的速度。節拍器有自己的速度。")}</p>
           </section>
 
           <section className="setting-group">
-            <h3>調性</h3>
+            <h3>{tr("調性")}</h3>
             <div className="transpose">
-              <button onClick={() => transposeBy(-1)} aria-label="降半音">♭</button>
+              <button onClick={() => transposeBy(-1)} aria-label={tr("降半音")}>♭</button>
               {origKey ? (
                 <select
                   value={(((origKey.pc + score.transpose) % 12) + 12) % 12}
                   onChange={(e) => pickKey(Number(e.target.value))}
-                  aria-label="選擇調性"
+                  aria-label={tr("選擇調性")}
                 >
                   {keyOptions(origKey.minor).map((k) => (
                     <option key={k.pc} value={k.pc}>
                       {k.label}
-                      {k.pc === origKey.pc ? '（原調）' : ''}
+                      {k.pc === origKey.pc ? tr("（原調）") : ''}
                     </option>
                   ))}
                 </select>
               ) : (
                 <span>{score.key}</span>
               )}
-              <button onClick={() => transposeBy(1)} aria-label="升半音">♯</button>
+              <button onClick={() => transposeBy(1)} aria-label={tr("升半音")}>♯</button>
               {score.transpose !== 0 && (
-                <small title="跟原調相差的半音數">
+                <small title={tr("跟原調相差的半音數")}>
                   {score.transpose > 0 ? '+' : ''}
                   {score.transpose}
                 </small>
               )}
             </div>
-            <p className="setting-note">轉調會寫進譜裡（transpose），分享出去的連結也會是新的調。</p>
+            <p className="setting-note">{tr("轉調會寫進譜裡（transpose），分享出去的連結也會是新的調。")}</p>
           </section>
 
           </>
@@ -2867,8 +2878,8 @@ export default function App() {
           <>
           {score.voices.length > 1 && (
             <section className="setting-group">
-              <h3>分部譜</h3>
-              <p className="setting-note">點開勾選。勾到的聲部會變成上面的標籤，譜和播放都只留這些。</p>
+              <h3>{tr("分部譜")}</h3>
+              <p className="setting-note">{tr("點開勾選。勾到的聲部會變成上面的標籤，譜和播放都只留這些。")}</p>
               <PartMenu
                 voices={score.voices.map((v) => v.name)}
                 parts={scoreParts}
@@ -2906,13 +2917,13 @@ export default function App() {
 
           <section className="setting-group">
             <div className="group-head">
-              <h3>聲部</h3>
-              <button className="link" onClick={resetMix}>音量全部還原</button>
+              <h3>{tr("聲部")}</h3>
+              <button className="link" onClick={resetMix}>{tr("音量全部還原")}</button>
             </div>
             {hasTransposing && (
               <label className="check">
                 <input type="checkbox" checked={concert} onChange={(e) => setConcert(e.target.checked)} />
-                譜面顯示實際音高（指揮總譜）
+                {tr("譜面顯示實際音高（指揮總譜）")}
               </label>
             )}
             {score.voices.map((v, i) => {
@@ -2926,15 +2937,15 @@ export default function App() {
                         className={confirmVoice === i ? 'link-danger confirm' : 'link-danger'}
                         onClick={() => (confirmVoice === i ? deleteVoice(i) : setConfirmVoice(i))}
                         onBlur={() => setConfirmVoice((c) => (c === i ? null : c))}
-                        title="刪除這個聲部（可以復原）"
+                        title={tr("刪除這個聲部（可以復原）")}
                       >
-                        {confirmVoice === i ? '確定刪除？' : '刪除聲部'}
+                        {confirmVoice === i ? tr("確定刪除？") : tr("刪除聲部")}
                       </button>
                     )}
                   </div>
                   <div className="voice-fields">
                     <label>
-                      樂器
+                      {tr("樂器")}
                       <select value={v.instrument} onChange={(e) => pickInstrument(i, e.target.value)}>
                         {instrumentGroups().map(([group, list]) => (
                           <optgroup key={group} label={group}>
@@ -2946,7 +2957,7 @@ export default function App() {
                       </select>
                     </label>
                     <label>
-                      樂器調
+                      {tr("樂器調")}
                       <select value={v.transposition} onChange={(e) => pickTransposition(i, e.target.value)}>
                         {TRANSPOSITIONS.map((t) => (
                           <option key={t.id} value={t.id}>{t.label}</option>
@@ -2962,24 +2973,24 @@ export default function App() {
                       step={0.05}
                       value={p.volume}
                       onChange={(e) => updatePractice(i, { volume: Number(e.target.value) })}
-                      aria-label={`${v.name} 音量`}
+                      aria-label={tr("{name} 音量", { name: v.name })}
                     />
                     <button
                       className={p.solo ? 'toggle on' : 'toggle'}
                       onClick={() => updatePractice(i, { solo: !p.solo })}
-                      title="只聽這個聲部，其他聲部先關掉（可以同時選好幾部）"
+                      title={tr("只聽這個聲部，其他聲部先關掉（可以同時選好幾部）")}
                     >
-                      只聽這部
+                      {tr("只聽這部")}
                     </button>
                     <button
                       className={p.muted ? 'toggle on' : 'toggle'}
                       onClick={() => updatePractice(i, { muted: !p.muted })}
-                      title="關掉這個聲部"
+                      title={tr("關掉這個聲部")}
                     >
-                      靜音
+                      {tr("靜音")}
                     </button>
-                    <button className="toggle" onClick={() => focusVoice(i)} title="這個聲部大聲，其他聲部變小聲">
-                      加強這部
+                    <button className="toggle" onClick={() => focusVoice(i)} title={tr("這個聲部大聲，其他聲部變小聲")}>
+                      {tr("加強這部")}
                     </button>
                   </div>
                 </div>
@@ -2993,8 +3004,17 @@ export default function App() {
         {settingsTab === 'layout' && (
           <>
           <section className="setting-group">
-            <h3>外觀</h3>
-            <div className="segmented" role="group" aria-label="外觀">
+            <h3>{tr("語言")}</h3>
+            <div className="segmented" role="group" aria-label={tr("語言")}>
+              <button className={lang === 'zh' ? 'on' : ''} aria-pressed={lang === 'zh'} onClick={() => setLang('zh')}>
+                中文
+              </button>
+              <button className={lang === 'en' ? 'on' : ''} aria-pressed={lang === 'en'} onClick={() => setLang('en')}>
+                English
+              </button>
+            </div>
+            <h3>{tr("外觀")}</h3>
+            <div className="segmented" role="group" aria-label={tr("外觀")}>
               {THEME_OPTIONS.map((o) => (
                 <button
                   key={o.id}
@@ -3006,12 +3026,12 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <p className="setting-note">「自動」會跟著系統的深色／淺色設定。</p>
+            <p className="setting-note">{tr("「自動」會跟著系統的深色／淺色設定。")}</p>
           </section>
 
           <section className="setting-group">
-            <h3>小節數</h3>
-            <div className="segmented" role="group" aria-label="小節數">
+            <h3>{tr("小節數")}</h3>
+            <div className="segmented" role="group" aria-label={tr("小節數")}>
               {BAR_OPTIONS.map((o) => (
                 <button
                   key={o.id}
@@ -3026,18 +3046,18 @@ export default function App() {
           </section>
 
           <section className="setting-group">
-            <h3>每行幾小節</h3>
-            <div className="segmented" role="group" aria-label="每行幾小節">
+            <h3>{tr("每行幾小節")}</h3>
+            <div className="segmented" role="group" aria-label={tr("每行幾小節")}>
               {(
                 [
-                  { id: 'auto', label: '自動', on: layout === 'auto', pick: (): Layout => 'auto' },
+                  { id: 'auto', label: tr("自動"), on: layout === 'auto', pick: (): Layout => 'auto' },
                   {
                     id: 'fixed',
-                    label: '固定',
+                    label: tr("固定"),
                     on: typeof layout === 'number',
                     pick: (): Layout => (typeof layout === 'number' ? layout : 4),
                   },
-                  { id: 'source', label: '照原始文字', on: layout === 'source', pick: (): Layout => 'source' },
+                  { id: 'source', label: tr("照原始文字"), on: layout === 'source', pick: (): Layout => 'source' },
                 ] as const
               ).map((o) => (
                 <button key={o.id} className={o.on ? 'on' : ''} aria-pressed={o.on} onClick={() => setLayout(o.pick())}>
@@ -3046,7 +3066,7 @@ export default function App() {
               ))}
             </div>
             {typeof layout === 'number' && (
-              <div className="segmented small layout-counts" role="group" aria-label="每行小節數">
+              <div className="segmented small layout-counts" role="group" aria-label={tr("每行小節數")}>
                 {LAYOUT_COUNTS.map((n) => (
                   <button key={n} className={layout === n ? 'on' : ''} aria-pressed={layout === n} onClick={() => setLayout(n)}>
                     {n}
@@ -3056,12 +3076,12 @@ export default function App() {
             )}
             {layout === 'auto' && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13, color: 'var(--muted)' }}>
-                版面寬度
-                <div className="segmented small" role="group" aria-label="版面寬度">
+                {tr("版面寬度")}
+                <div className="segmented small" role="group" aria-label={tr("版面寬度")}>
                   {(
                     [
-                      { id: 'center', label: '置中' },
-                      { id: 'full', label: '全寬' },
+                      { id: 'center', label: tr("置中") },
+                      { id: 'full', label: tr("全寬") },
                     ] as const
                   ).map((o) => (
                     <button
@@ -3079,11 +3099,11 @@ export default function App() {
             <p className="setting-note">
               {layout === 'auto'
                 ? pageWidth === 'center'
-                  ? '依螢幕寬度自動排，譜集中在中間比較好讀；想一行多放幾小節可以選「全寬」。'
-                  : '依螢幕寬度自動排，用滿整個視窗，一行放得下最多小節。'
+                  ? tr("依螢幕寬度自動排，譜集中在中間比較好讀；想一行多放幾小節可以選「全寬」。")
+                  : tr("依螢幕寬度自動排，用滿整個視窗，一行放得下最多小節。")
                 : layout === 'source'
-                  ? '原始文字裡一行音符，就是譜上的一行。'
-                  : `每行固定 ${layout} 小節；太擠時可以縮小或改用「自動」。`}
+                  ? tr("原始文字裡一行音符，就是譜上的一行。")
+                  : tr("每行固定 {layout} 小節；太擠時可以縮小或改用「自動」。", { layout: layout })}
             </p>
           </section>
 
@@ -3093,8 +3113,8 @@ export default function App() {
         {settingsTab === 'more' && (
           <>
           <details className="source-fold">
-            <summary>原始文字</summary>
-            <p className="setting-note">這是這份譜的底稿，平常不用打開。改譜直接在五線譜上點音符就好。</p>
+            <summary>{tr("原始文字")}</summary>
+            <p className="setting-note">{tr("這是這份譜的底稿，平常不用打開。改譜直接在五線譜上點音符就好。")}</p>
             {warnings}
             <textarea
               className="source-box"
@@ -3102,7 +3122,7 @@ export default function App() {
               onChange={(e) => setSrc(e.target.value)}
               spellCheck={false}
               wrap="off"
-              aria-label="原始文字"
+              aria-label={tr("原始文字")}
             />
           </details>
 
@@ -3135,18 +3155,18 @@ export default function App() {
 
       <div className={`modal-root ${voiceMap ? 'open' : ''}`} inert={!voiceMap}>
         <div className="modal-backdrop" onClick={() => voiceMap && keepImported(voiceMap)} />
-        <div className="modal patch-dialog" role="dialog" aria-modal="true" aria-label="聲部對應">
+        <div className="modal patch-dialog" role="dialog" aria-modal="true" aria-label={tr("聲部對應")}>
           <header className="modal-head">
             <div className="modal-title">
-              <h2>聲部對不上</h2>
+              <h2>{tr("聲部對不上")}</h2>
               <span className="modal-sub">{voiceMap ? patchWhere(voiceMap.job) : ''}</span>
             </div>
-            <button className="icon" onClick={() => voiceMap && keepImported(voiceMap)} aria-label="關閉">
+            <button className="icon" onClick={() => voiceMap && keepImported(voiceMap)} aria-label={tr("關閉")}>
               ✕
             </button>
           </header>
           <div className="modal-body">
-            <p className="setting-note">{voiceMap?.reason}請選擇每個匯入聲部要接到這份譜的哪一部。</p>
+            <p className="setting-note">{voiceMap?.reason}{tr("請選擇每個匯入聲部要接到這份譜的哪一部。")}</p>
             <div className="map-list">
               {voiceMap?.incoming.map((voice, i) => (
                 <label key={`${voice.name}:${i}`} className="map-row">
@@ -3156,7 +3176,7 @@ export default function App() {
                   </span>
                   <select
                     value={voiceMap.mapping[i]}
-                    aria-label={`${voice.name} 對到哪個聲部`}
+                    aria-label={tr("{name} 對到哪個聲部", { name: voice.name })}
                     onChange={(e) => {
                       const target = Number(e.target.value);
                       setVoiceMap((cur) => {
@@ -3171,7 +3191,7 @@ export default function App() {
                       });
                     }}
                   >
-                    <option value={-1}>不使用</option>
+                    <option value={-1}>{tr("不使用")}</option>
                     {voiceMap.base.map((part, j) => (
                       <option key={j} value={j}>
                         {part.name}（{clefLabel(part.clef)}）
@@ -3181,14 +3201,14 @@ export default function App() {
                 </label>
               ))}
             </div>
-            <p className="setting-note">沒對到的聲部維持原樣。小節數不一樣時，會用休止符補齊或截掉，讓各聲部仍然對齊。</p>
+            <p className="setting-note">{tr("沒對到的聲部維持原樣。小節數不一樣時，會用休止符補齊或截掉，讓各聲部仍然對齊。")}</p>
           </div>
           <footer className="modal-foot">
             <button type="button" className="ghost" onClick={() => voiceMap && keepImported(voiceMap)}>
-              另存新譜
+              {tr("另存新譜")}
             </button>
             <button type="button" onClick={applyVoiceMap} disabled={!voiceMap?.mapping.some((n) => n >= 0)}>
-              照這個對應修正
+              {tr("照這個對應修正")}
             </button>
           </footer>
         </div>
@@ -3203,13 +3223,13 @@ export default function App() {
             setRoutePatch(null);
           }}
         />
-        <div className="modal route-dialog" role="dialog" aria-modal="true" aria-label="選擇辨識方式">
+        <div className="modal route-dialog" role="dialog" aria-modal="true" aria-label={tr("選擇辨識方式")}>
           <header className="modal-head">
             <div className="modal-title">
-              <h2>{(routePatch?.filter(isScoreImage).length ?? 0) > 1 ? '這些照片要怎麼辨識？' : '這張圖要怎麼辨識？'}</h2>
+              <h2>{(routePatch?.filter(isScoreImage).length ?? 0) > 1 ? tr("這些照片要怎麼辨識？") : tr("這張圖要怎麼辨識？")}</h2>
               <span className="modal-sub">
                 {routePatch
-                  ? `${routePatch.filter(isScoreImage).length} 張照片`
+                  ? tr("{length} 張照片", { length: routePatch.filter(isScoreImage).length })
                   : routeFile?.name}
               </span>
             </div>
@@ -3220,19 +3240,19 @@ export default function App() {
                 setRouteFile(null);
                 setRoutePatch(null);
               }}
-              aria-label="關閉"
+              aria-label={tr("關閉")}
             >
               ✕
             </button>
           </header>
           <div className="modal-body route-choices">
             <button className="route-choice" onClick={() => chooseRoute('omr')}>
-              <strong>自動辨識</strong>
-              <span>掃描檔、樂譜軟體輸出的圖、清楚的截圖，或正面平拍、光線均勻的照片</span>
+              <strong>{tr("自動辨識")}</strong>
+              <span>{tr("掃描檔、樂譜軟體輸出的圖、清楚的截圖，或正面平拍、光線均勻的照片")}</span>
             </button>
             <button className="route-choice" onClick={() => chooseRoute('ai')}>
-              <strong>AI 轉換</strong>
-              <span>隨手拍的照片：有點歪、有陰影、紙張彎曲也比較能處理</span>
+              <strong>{tr("AI 轉換")}</strong>
+              <span>{tr("隨手拍的照片：有點歪、有陰影、紙張彎曲也比較能處理")}</span>
             </button>
           </div>
         </div>
@@ -3240,13 +3260,13 @@ export default function App() {
 
       <div className={`modal-root ${notesOpen ? 'open' : ''}`} inert={!notesOpen}>
         <div className="modal-backdrop" onClick={() => setNotesOpen(false)} />
-        <div className="modal notes-dialog" role="dialog" aria-modal="true" aria-label="提醒">
+        <div className="modal notes-dialog" role="dialog" aria-modal="true" aria-label={tr("提醒")}>
           <header className="modal-head">
             <div className="modal-title">
-              <h2>提醒</h2>
+              <h2>{tr("提醒")}</h2>
               <span className="modal-sub">{title}</span>
             </div>
-            <button className="icon" onClick={() => setNotesOpen(false)} aria-label="關閉">
+            <button className="icon" onClick={() => setNotesOpen(false)} aria-label={tr("關閉")}>
               ✕
             </button>
           </header>
@@ -3263,10 +3283,10 @@ export default function App() {
                 ))}
               </ul>
             ) : (
-              <p className="setting-note">這份譜沒有提醒。</p>
+              <p className="setting-note">{tr("這份譜沒有提醒。")}</p>
             )}
             {notes.length > 0 && (
-              <p className="setting-note">匯入時留下的提醒，寫在原始文字最上面（「//」開頭的幾行）。看過就可以刪掉。</p>
+              <p className="setting-note">{tr("匯入時留下的提醒，寫在原始文字最上面（「//」開頭的幾行）。看過就可以刪掉。")}</p>
             )}
           </div>
           {notes.length > 0 && (
@@ -3278,7 +3298,7 @@ export default function App() {
                   setNotesOpen(false);
                 }}
               >
-                刪除這些提醒
+                {tr("刪除這些提醒")}
               </button>
             </footer>
           )}

@@ -2,6 +2,8 @@
 // instruments, rendered offline in the browser, then MP3-encoded in a worker.
 import { audioSource } from './export';
 import { renderAudio, type VoiceMix } from './player';
+import { t as tr } from '../i18n';
+
 
 export interface AudioOptions {
   /** Voice indices to feature; all voices when omitted. */
@@ -37,7 +39,7 @@ export async function toMp3(src: string, opts: AudioOptions, onProgress?: (stage
     solo: false,
   }));
 
-  onProgress?.('載入音色並演奏中…');
+  onProgress?.(tr("載入音色並演奏中…"));
   const buffer = await renderAudio({
     tune,
     mix,
@@ -49,15 +51,15 @@ export async function toMp3(src: string, opts: AudioOptions, onProgress?: (stage
   const samples = buffer.getChannelData(0).slice();
   normalize(samples);
 
-  onProgress?.('轉成 MP3…');
+  onProgress?.(tr("轉成 MP3…"));
   const worker = new Worker(new URL('./mp3Worker.ts', import.meta.url), { type: 'module' });
   try {
     return await new Promise<Blob>((resolve, reject) => {
       worker.onmessage = (e: MessageEvent<{ chunks?: Uint8Array[]; progress?: number }>) => {
-        if (e.data.progress !== undefined) onProgress?.(`轉成 MP3… ${Math.round(e.data.progress * 100)}%`);
+        if (e.data.progress !== undefined) onProgress?.(tr("轉成 MP3… {round}%", { round: Math.round(e.data.progress * 100) }));
         if (e.data.chunks) resolve(new Blob(e.data.chunks as BlobPart[], { type: 'audio/mpeg' }));
       };
-      worker.onerror = (e) => reject(new Error(e.message || 'MP3 編碼失敗'));
+      worker.onerror = (e) => reject(new Error(e.message || tr("MP3 編碼失敗")));
       worker.postMessage({ samples, sampleRate: buffer.sampleRate, kbps: KBPS }, [samples.buffer]);
     });
   } finally {

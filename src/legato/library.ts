@@ -1,5 +1,7 @@
 // Projects and scores, stored in this browser's localStorage.
 import { ODE_TO_JOY } from './examples';
+import { t as tr } from '../i18n';
+
 
 export interface ScoreDoc {
   id: string;
@@ -21,12 +23,12 @@ export interface Library {
 const KEY = 'legato:library';
 const LEGACY_KEY = 'legato:score';
 
-export const NEW_SCORE = `# 新的譜
+export const NEW_SCORE = `# ${tr("新的譜")}
 key: C
 meter: 4/4
 tempo: 90
 
-## 旋律 {instrument: piano}
+## ${tr("旋律")} {instrument: piano}
 C D E F | G2 G2 | A A A A | G4 |]
 `;
 
@@ -36,12 +38,12 @@ export function uid(): string {
 
 export function scoreTitle(src: string): string {
   const m = src.match(/^#\s+(.+)$/m);
-  return m ? m[1].trim() : '未命名的譜';
+  return m ? m[1].trim() : tr("未命名的譜");
 }
 
 function fresh(firstSrc: string): Library {
   const score: ScoreDoc = { id: uid(), src: firstSrc, updatedAt: Date.now() };
-  const project: Project = { id: uid(), name: '我的第一個專案', scores: [score] };
+  const project: Project = { id: uid(), name: tr("我的第一個專案"), scores: [score] };
   return { projects: [project], current: { projectId: project.id, scoreId: score.id } };
 }
 
@@ -116,7 +118,7 @@ export const actions = {
     const s = p?.scores.find((x) => x.id === scoreId);
     if (!s) return lib;
     const title = scoreTitle(s.src);
-    const src = s.src.replace(/^#\s+.+$/m, `# ${title}（副本）`);
+    const src = s.src.replace(/^#\s+.+$/m, tr("# {title}（副本）", { title: title }));
     return actions.addScore(lib, projectId, src);
   },
 
@@ -128,7 +130,7 @@ export const actions = {
     return ensureCurrent(next);
   },
 
-  addProject(lib: Library, name = '新專案'): Library {
+  addProject(lib: Library, name = tr("新專案")): Library {
     const score: ScoreDoc = { id: uid(), src: NEW_SCORE, updatedAt: Date.now() };
     const project: Project = { id: uid(), name, scores: [score] };
     return { projects: [...lib.projects, project], current: { projectId: project.id, scoreId: score.id } };

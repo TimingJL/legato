@@ -5,30 +5,32 @@ import { toMp3 } from '../legato/audioExport';
 import { scoreTitle } from '../legato/library';
 import './ExportDialog.css';
 import { SheetPreview } from './SheetPreview';
+import { t as tr } from '../i18n';
+
 
 type Format = 'mp3' | 'pdf' | 'png' | 'jpg' | 'legato' | 'musicxml' | 'midi' | 'abc';
 
 const FORMATS: { id: Format; label: string; ext: string; type: string; desc: string }[] = [
-  { id: 'mp3', label: 'MP3', ext: '.mp3', type: 'audio/mpeg', desc: '練習音檔：手機點開就能聽，可傳 LINE' },
-  { id: 'pdf', label: 'PDF', ext: '.pdf', type: 'application/pdf', desc: '列印用：A4 分好頁，每頁都是完整的一行行譜' },
-  { id: 'png', label: 'PNG', ext: '.png', type: 'image/png', desc: '圖片，一頁一張（多頁打包成 ZIP），最清晰' },
-  { id: 'jpg', label: 'JPG', ext: '.jpg', type: 'image/jpeg', desc: '圖片，一頁一張（多頁打包成 ZIP），檔案較小' },
+  { id: 'mp3', label: 'MP3', ext: '.mp3', type: 'audio/mpeg', desc: tr("練習音檔：手機點開就能聽，可傳 LINE") },
+  { id: 'pdf', label: 'PDF', ext: '.pdf', type: 'application/pdf', desc: tr("列印用：A4 分好頁，每頁都是完整的一行行譜") },
+  { id: 'png', label: 'PNG', ext: '.png', type: 'image/png', desc: tr("圖片，一頁一張（多頁打包成 ZIP），最清晰") },
+  { id: 'jpg', label: 'JPG', ext: '.jpg', type: 'image/jpeg', desc: tr("圖片，一頁一張（多頁打包成 ZIP），檔案較小") },
   {
     id: 'musicxml',
     label: 'MusicXML',
     ext: '.musicxml',
     type: 'application/vnd.recordare.musicxml+xml',
-    desc: '給打譜軟體：Sibelius、MuseScore、Finale、Dorico',
+    desc: tr("給打譜軟體：Sibelius、MuseScore、Finale、Dorico"),
   },
-  { id: 'midi', label: 'MIDI', ext: '.mid', type: 'audio/midi', desc: '給音樂軟體：GarageBand、Logic、Cubase' },
+  { id: 'midi', label: 'MIDI', ext: '.mid', type: 'audio/midi', desc: tr("給音樂軟體：GarageBand、Logic、Cubase") },
   {
     id: 'legato',
-    label: 'Legato 檔',
+    label: tr("Legato 檔"),
     ext: '.legato.txt',
     type: 'text/plain;charset=utf-8',
-    desc: '備份或轉傳，對方可以匯入他的譜庫',
+    desc: tr("備份或轉傳，對方可以匯入他的譜庫"),
   },
-  { id: 'abc', label: 'ABC', ext: '.abc', type: 'text/plain;charset=utf-8', desc: '純文字樂譜，EasyABC 等 ABC 工具可開' },
+  { id: 'abc', label: 'ABC', ext: '.abc', type: 'text/plain;charset=utf-8', desc: tr("純文字樂譜，EasyABC 等 ABC 工具可開") },
 ];
 
 const FORMAT_KEY = 'legato.exportFormat';
@@ -104,7 +106,7 @@ export function ExportDialog(props: {
 
   const defaultName = () => {
     const parts = [
-      pickVoices && !allChosen ? `${chosen.map((v) => v.name).join('+')}${backing ? ' 加強' : ''}` : '',
+      pickVoices && !allChosen ? `${chosen.map((v) => v.name).join('+')}${backing ? tr(" 加強") : ''}` : '',
       pickRange && !wholePiece ? `m${fromN}-${toN}` : '',
       audio && tempoChanged ? `♩=${tempoN}` : '',
     ].filter(Boolean);
@@ -128,14 +130,14 @@ export function ExportDialog(props: {
     const voiceIdx = allChosen ? undefined : chosen.map((v) => v.i);
     const fileName = `${safeName(name) || defaultName()}${fmt.ext}`;
     if (audio) {
-      setBusy('準備中…');
+      setBusy(tr("準備中…"));
       try {
         const blob = await toMp3(src, { voices: voiceIdx, others, from: fromN, to: toN, tempo: tempoN }, setBusy);
         saveFile(fileName, blob, fmt.type);
-        onMessage('已下載 MP3');
+        onMessage(tr("已下載 MP3"));
         onClose();
       } catch (err) {
-        onMessage(`MP3 匯出失敗：${(err as Error).message}`);
+        onMessage(tr("MP3 匯出失敗：{message}", { message: (err as Error).message }));
       } finally {
         setBusy(null);
       }
@@ -156,22 +158,22 @@ export function ExportDialog(props: {
               ? toStandardAbc(src)
               : src;
       saveFile(fileName, data, fmt.type);
-      onMessage(`已下載 ${fmt.label}`);
+      onMessage(tr("已下載 {label}", { label: fmt.label }));
       onClose();
     } catch (err) {
-      onMessage(`匯出失敗：${(err as Error).message}`);
+      onMessage(tr("匯出失敗：{message}", { message: (err as Error).message }));
     }
   };
 
   const summary = [
     pickVoices
       ? allChosen
-        ? '全部聲部'
-        : `${chosen.map((v) => v.name).join('、')}${backing ? '加強，其他小聲' : ''}`
+        ? tr("全部聲部")
+        : `${chosen.map((v) => v.name).join('、')}${backing ? tr("加強，其他小聲") : ''}`
       : '',
-    pickRange ? (wholePiece ? '整首' : `第 ${fromN}–${toN} 小節`) : '',
+    pickRange ? (wholePiece ? tr("整首") : tr("第 {fromN}–{toN} 小節", { fromN: fromN, toN: toN })) : '',
     audio ? `♩ = ${tempoN}` : '',
-    format === 'musicxml' || format === 'midi' || format === 'abc' ? '實際音高' : '',
+    format === 'musicxml' || format === 'midi' || format === 'abc' ? tr("實際音高") : '',
   ].filter(Boolean);
 
   return (
@@ -184,28 +186,28 @@ export function ExportDialog(props: {
           fileName={preview.fileName}
           onClose={() => setPreview(null)}
           onDone={(m) => {
-            onMessage(m);
+            onMessage(tr(m));
             setPreview(null);
-            if (!m.startsWith('匯出失敗')) onClose();
+            if (!m.startsWith(tr("匯出失敗"))) onClose();
           }}
         />
       )}
       <div className="modal-backdrop" onClick={() => !busy && onClose()} />
-      <div className="modal export-dialog" role="dialog" aria-modal="true" aria-label="下載與匯出">
+      <div className="modal export-dialog" role="dialog" aria-modal="true" aria-label={tr("下載與匯出")}>
         <header className="modal-head">
           <div className="modal-title">
-            <h2>下載與匯出</h2>
+            <h2>{tr("下載與匯出")}</h2>
             <span className="modal-sub">{scoreTitle(src)}</span>
           </div>
-          <button className="icon" onClick={onClose} disabled={!!busy} aria-label="關閉">
+          <button className="icon" onClick={onClose} disabled={!!busy} aria-label={tr("關閉")}>
             ✕
           </button>
         </header>
 
         <div className="modal-body">
           <section>
-            <h3>格式</h3>
-            <div className="format-list" role="radiogroup" aria-label="檔案格式">
+            <h3>{tr("格式")}</h3>
+            <div className="format-list" role="radiogroup" aria-label={tr("檔案格式")}>
               {FORMATS.map((f) => (
                 <button
                   key={f.id}
@@ -225,14 +227,14 @@ export function ExportDialog(props: {
 
           {pickVoices && (
             <section>
-              <h3>聲部</h3>
-              <div className="export-voices" role="group" aria-label="要包含的聲部">
+              <h3>{tr("聲部")}</h3>
+              <div className="export-voices" role="group" aria-label={tr("要包含的聲部")}>
                 <button
                   className={allChosen ? 'toggle on' : 'toggle'}
                   aria-pressed={allChosen}
                   onClick={() => setExcluded(allChosen ? new Set(voices) : new Set())}
                 >
-                  全部
+                  {tr("全部")}
                 </button>
                 {voices.map((n, i) => (
                   <button
@@ -246,15 +248,15 @@ export function ExportDialog(props: {
                 ))}
               </div>
               {audio && !allChosen && chosen.length > 0 && (
-                <div className="export-voices export-others" role="radiogroup" aria-label="其他聲部">
-                  <span className="export-label">其他聲部</span>
+                <div className="export-voices export-others" role="radiogroup" aria-label={tr("其他聲部")}>
+                  <span className="export-label">{tr("其他聲部")}</span>
                   <button
                     role="radio"
                     aria-checked={others === 'soft'}
                     className={others === 'soft' ? 'toggle on' : 'toggle'}
                     onClick={() => setOthers('soft')}
                   >
-                    小聲陪著
+                    {tr("小聲陪著")}
                   </button>
                   <button
                     role="radio"
@@ -262,7 +264,7 @@ export function ExportDialog(props: {
                     className={others === 'none' ? 'toggle on' : 'toggle'}
                     onClick={() => setOthers('none')}
                   >
-                    不要
+                    {tr("不要")}
                   </button>
                 </div>
               )}
@@ -271,10 +273,10 @@ export function ExportDialog(props: {
 
           {pickRange && (
             <section>
-              <h3>範圍</h3>
-              <div className="export-voices" role="group" aria-label="快速選擇範圍">
+              <h3>{tr("範圍")}</h3>
+              <div className="export-voices" role="group" aria-label={tr("快速選擇範圍")}>
                 <button className={wholePiece ? 'toggle on' : 'toggle'} aria-pressed={wholePiece} onClick={() => setRange(null)}>
-                  整首
+                  {tr("整首")}
                 </button>
                 {selection && (
                   <button
@@ -282,13 +284,13 @@ export function ExportDialog(props: {
                     aria-pressed={onSelection}
                     onClick={() => setRange(selection)}
                   >
-                    譜上選取的第 {selection.from}–{selection.to} 小節
+                    {tr("譜上選取的第 {from}–{to} 小節", { from: selection.from, to: selection.to })}
                   </button>
                 )}
               </div>
               <div className="export-range">
                 <label>
-                  第
+                  {tr("第")}
                   <input
                     type="number"
                     inputMode="numeric"
@@ -297,11 +299,11 @@ export function ExportDialog(props: {
                     value={from}
                     placeholder="1"
                     onChange={(e) => setFrom(e.target.value)}
-                    aria-label="從第幾小節"
+                    aria-label={tr("從第幾小節")}
                   />
                 </label>
                 <label>
-                  到
+                  {tr("到")}
                   <input
                     type="number"
                     inputMode="numeric"
@@ -310,9 +312,8 @@ export function ExportDialog(props: {
                     value={to}
                     placeholder={String(last)}
                     onChange={(e) => setTo(e.target.value)}
-                    aria-label="到第幾小節"
+                    aria-label={tr("到第幾小節")}
                   />
-                  小節
                 </label>
               </div>
             </section>
@@ -320,12 +321,12 @@ export function ExportDialog(props: {
 
           {audio && (
             <section>
-              <h3>速度</h3>
-              <div className="export-voices" role="group" aria-label="快速選擇速度">
+              <h3>{tr("速度")}</h3>
+              <div className="export-voices" role="group" aria-label={tr("快速選擇速度")}>
                 {[
-                  { label: '原速', value: baseTempo },
-                  { label: '慢一點', value: Math.round(baseTempo * 0.85) },
-                  { label: '很慢', value: Math.round(baseTempo * 0.7) },
+                  { label: tr("原速"), value: baseTempo },
+                  { label: tr("慢一點"), value: Math.round(baseTempo * 0.85) },
+                  { label: tr("很慢"), value: Math.round(baseTempo * 0.7) },
                 ].map((p) => (
                   <button
                     key={p.label}
@@ -348,7 +349,7 @@ export function ExportDialog(props: {
                     value={tempo}
                     placeholder={String(baseTempo)}
                     onChange={(e) => setTempo(e.target.value)}
-                    aria-label="每分鐘幾拍"
+                    aria-label={tr("每分鐘幾拍")}
                   />
                 </label>
               </div>
@@ -356,13 +357,13 @@ export function ExportDialog(props: {
           )}
 
           <section>
-            <h3>檔名</h3>
+            <h3>{tr("檔名")}</h3>
             <div className="file-name">
               <input
                 value={name}
                 placeholder={defaultName()}
                 onChange={(e) => setName(e.target.value)}
-                aria-label="檔名"
+                aria-label={tr("檔名")}
                 spellCheck={false}
               />
               <span className="format-ext">{fmt.ext}</span>
@@ -373,22 +374,22 @@ export function ExportDialog(props: {
 
         <footer className="modal-foot">
           <span className="setting-note" role="status">
-            {busy ?? (pickVoices && chosen.length === 0 ? '至少選一個聲部。' : summary.join(' · '))}
+            {busy ?? (pickVoices && chosen.length === 0 ? tr("至少選一個聲部。") : summary.join(' · '))}
           </span>
           {changed && !busy && (
-            <button className="ghost" onClick={resetOptions} title="聲部、範圍、速度、檔名全部回到預設">
-              ↺ 重設
+            <button className="ghost" onClick={resetOptions} title={tr("聲部、範圍、速度、檔名全部回到預設")}>
+              {tr("↺ 重設")}
             </button>
           )}
           <button onClick={onClose} disabled={!!busy}>
-            取消
+            {tr("取消")}
           </button>
           <button
             className="primary"
             disabled={!!busy || (pickVoices && chosen.length === 0)}
             onClick={() => void exportNow()}
           >
-            {busy ? '匯出中…' : sheet ? '預覽並下載…' : '⬇ 匯出'}
+            {busy ? tr("匯出中…") : sheet ? tr("預覽並下載…") : tr("⬇ 匯出")}
           </button>
         </footer>
       </div>

@@ -4,6 +4,8 @@
 // concert pitch; transposing parts get an `in:` attribute so they still display
 // at written pitch.
 import { unzipSync, strFromU8 } from 'fflate';
+import { t as tr } from '../i18n';
+
 
 const LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
 const LETTER_SEMI = [0, 2, 4, 5, 7, 9, 11];
@@ -90,7 +92,7 @@ export async function readMusicXml(file: File): Promise<string> {
     root = m?.[1];
   }
   root ??= Object.keys(files).find((n) => !n.startsWith('META-INF') && /\.(musicxml|xml)$/i.test(n));
-  if (!root || !files[root]) throw new MusicXmlError('壓縮檔裡找不到 MusicXML 內容');
+  if (!root || !files[root]) throw new MusicXmlError(tr("壓縮檔裡找不到 MusicXML 內容"));
   return strFromU8(files[root]);
 }
 
@@ -649,14 +651,14 @@ interface VoiceOut {
   hasLyrics: boolean;
 }
 
-export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): string {
+export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")): string {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
-  if (doc.querySelector('parsererror')) throw new MusicXmlError('這不是有效的 MusicXML 檔');
+  if (doc.querySelector('parsererror')) throw new MusicXmlError(tr("這不是有效的 MusicXML 檔"));
   const root = doc.documentElement;
   if (root.localName === 'score-timewise') {
-    throw new MusicXmlError('暫不支援 score-timewise 格式的 MusicXML，請另存成一般（partwise）格式');
+    throw new MusicXmlError(tr("暫不支援 score-timewise 格式的 MusicXML，請另存成一般（partwise）格式"));
   }
-  if (root.localName !== 'score-partwise') throw new MusicXmlError('這不是 MusicXML 樂譜檔');
+  if (root.localName !== 'score-partwise') throw new MusicXmlError(tr("這不是 MusicXML 樂譜檔"));
 
   const title =
     text(child(root, 'work'), 'work-title') || text(root, 'movement-title') || fallbackTitle;
@@ -670,7 +672,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
   }
 
   const parts = children(root, 'part');
-  if (parts.length === 0) throw new MusicXmlError('檔案裡沒有任何聲部');
+  if (parts.length === 0) throw new MusicXmlError(tr("檔案裡沒有任何聲部"));
 
   let headerKey: { fifths: number; mode: string } | null = null;
   let headerMeter = '4/4';
@@ -685,7 +687,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
   }
 
   parts.forEach((part, pi) => {
-    const partName = partNames.get(part.getAttribute('id') ?? '') || `聲部 ${pi + 1}`;
+    const partName = partNames.get(part.getAttribute('id') ?? '') || tr("聲部 {p0}", { p0: pi + 1 });
     const measures = children(part, 'measure');
 
     // Pass 1: which (staff, voice) pairs have notes (voices of nothing but rests,
@@ -1202,7 +1204,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = '匯入的譜'): s
   out.push(`key: ${hk ? keyName(hk.fifths, hk.mode) : 'C'}`);
   out.push(`meter: ${headerMeter}`);
   out.push(`tempo: ${headerTempo ?? 100}`);
-  out.push('', '// 從 MusicXML 匯入');
+  out.push('', tr("// 從 MusicXML 匯入"));
 
   nameVoices(voices);
 

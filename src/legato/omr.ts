@@ -1,3 +1,4 @@
+import { t as tr } from '../i18n';
 // PDF / image recognition on the Audiveris server (omr/): upload, wait in its queue,
 // then fetch the MusicXML it produced. The job id is kept in localStorage so a
 // reload picks the wait back up instead of uploading (and queueing) again.
@@ -58,7 +59,7 @@ function clearPending() {
 
 async function json<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(body.error ?? `辨識服務錯誤（${res.status}）`);
+  if (!res.ok) throw new Error(body.error ?? tr("辨識服務錯誤（{status}）", { status: res.status }));
   return body;
 }
 
@@ -73,7 +74,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 function minutes(seconds: number): string {
-  return seconds < 60 ? '不到 1 分鐘' : ` ${Math.round(seconds / 60)} 分鐘`;
+  return seconds < 60 ? tr("不到 1 分鐘") : tr(" {round} 分鐘", { round: Math.round(seconds / 60) });
 }
 
 /** The server takes PDF, JPG, PNG and HEIC; other images (WebP, GIF) are redrawn as PNG first. */
@@ -89,7 +90,7 @@ async function uploadable(file: File): Promise<Blob> {
   g.fillRect(0, 0, canvas.width, canvas.height);
   g.drawImage(bitmap, 0, 0);
   return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('無法讀取這張圖片'))), 'image/png'),
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(tr("無法讀取這張圖片")))), 'image/png'),
   );
 }
 
@@ -100,7 +101,7 @@ export async function recognizeScore(
   onProgress: (text: string) => void,
   signal?: AbortSignal,
 ): Promise<File> {
-  onProgress('上傳中…');
+  onProgress(tr("上傳中…"));
   const body = await uploadable(file);
   const res = await fetch(`${OMR_URL}/jobs`, {
     method: 'POST',
@@ -109,7 +110,7 @@ export async function recognizeScore(
     signal,
   }).catch((e) => {
     if (signal?.aborted) throw e;
-    throw new Error('連不到辨識伺服器，請稍後再試');
+    throw new Error(tr("連不到辨識伺服器，請稍後再試"));
   });
   const { id } = await json<{ id: string }>(res);
   const job = { id, name: file.name, hash, at: Date.now() };
@@ -139,18 +140,18 @@ export async function waitForJob(
       if (!res) continue;
       if (res.status === 404) {
         clearPending();
-        throw new Error('辨識伺服器找不到這份工作（可能已經過期或伺服器重新啟動），請重新匯入');
+        throw new Error(tr("辨識伺服器找不到這份工作（可能已經過期或伺服器重新啟動），請重新匯入"));
       }
       const s = await json<JobStatus>(res);
       if (s.state === 'failed' || s.state === 'cancelled') {
         clearPending();
-        throw new Error(s.error ?? '辨識失敗');
+        throw new Error(s.error ?? tr("辨識失敗"));
       }
       if (s.state === 'done') break;
       onProgress(
         s.state === 'queued'
-          ? `排隊中，前面還有 ${s.ahead} 份，大概還要${minutes(s.eta)}…`
-          : `辨識第 ${Math.max(1, s.page)}／${s.pages} 頁，大概還要${minutes(s.eta)}…`,
+          ? tr("排隊中，前面還有 {ahead} 份，大概還要{p1}…", { ahead: s.ahead, p1: minutes(s.eta) })
+          : tr("辨識第 {max}／{pages} 頁，大概還要{p2}…", { max: Math.max(1, s.page), pages: s.pages, p2: minutes(s.eta) }),
       );
     }
 

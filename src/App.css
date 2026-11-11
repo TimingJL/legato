@@ -83,6 +83,13 @@ button.icon.play {
   width: 44px;
   min-width: 0;
 }
+button.icon.lang-toggle {
+  width: auto;
+  min-width: 36px;
+  padding: 0 8px;
+  font-size: 13px;
+  font-weight: 650;
+}
 button.icon.play:disabled {
   opacity: 0.85;
 }

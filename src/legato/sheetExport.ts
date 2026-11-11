@@ -10,6 +10,8 @@ import abcjs from 'abcjs';
 import { parseLegato, toAbc } from './format';
 import { fixWrappedFields } from './abcFix';
 import { centerLyrics } from './overlay';
+import { t as tr } from '../i18n';
+
 
 export interface SheetOptions {
   /** Voice indexes to print (a part); all when omitted. */
@@ -93,7 +95,7 @@ function draw(src: string, opts: SheetOptions): Drawn {
   const svg = host.querySelector('svg');
   if (!svg) {
     host.remove();
-    throw new Error('畫不出這份譜');
+    throw new Error(tr("畫不出這份譜"));
   }
   centerLyrics(svg);
 
@@ -158,7 +160,7 @@ function draw(src: string, opts: SheetOptions): Drawn {
   return {
     svg,
     host,
-    title: score.title || '樂譜',
+    title: score.title || tr("樂譜"),
     header,
     systems,
     cuts,
@@ -190,7 +192,7 @@ async function band(d: Drawn, top: number, bottom: number, widthPx: number): Pro
     const img = new Image();
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve();
-      img.onerror = () => reject(new Error('畫譜面圖片失敗'));
+      img.onerror = () => reject(new Error(tr("畫譜面圖片失敗")));
       img.src = url;
     });
     return img;
@@ -262,7 +264,7 @@ async function renderPages(
   const fullW = Math.round(contentW * pxPerPt);
   const source = bandSource(d, fullW, dpi <= 100);
   for (let p = 0; p < pages.length; p++) {
-    onProgress?.(`產生第 ${p + 1}／${pages.length} 頁…`);
+    onProgress?.(tr("產生第 {p0}／{length} 頁…", { p0: p + 1, length: pages.length }));
     const { first, last } = pages[p];
     const units = bandBottom(d, last) - bandTop(d, first);
     // Fit the width; a single system taller than the page shrinks to fit it.
@@ -308,7 +310,7 @@ async function renderPages(
 
 /** The score on A4 pages, as a PDF. */
 export async function toPdf(src: string, opts: SheetOptions = {}, onProgress?: (text: string) => void): Promise<Blob> {
-  onProgress?.('排版中…');
+  onProgress?.(tr("排版中…"));
   const d = draw(src, opts);
   try {
     const pages = await renderPages(d, DPI, onProgress);
@@ -336,7 +338,7 @@ export async function toImages(
   opts: SheetOptions = {},
   onProgress?: (text: string) => void,
 ): Promise<{ blob: Blob; zipped: boolean; pages: number }> {
-  onProgress?.('排版中…');
+  onProgress?.(tr("排版中…"));
   const d = draw(src, opts);
   try {
     const pages = await renderPages(d, IMAGE_DPI, onProgress);
@@ -344,7 +346,7 @@ export async function toImages(
       pages.map(
         (c) =>
           new Promise<Blob>((resolve, reject) =>
-            c.toBlob((b) => (b ? resolve(b) : reject(new Error('產生圖片失敗'))), type, 0.92),
+            c.toBlob((b) => (b ? resolve(b) : reject(new Error(tr("產生圖片失敗")))), type, 0.92),
           ),
       ),
     );

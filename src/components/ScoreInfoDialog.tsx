@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react';
 import { headerFileName } from '../legato/download';
 import { setHeaderField } from '../legato/format';
 import { scoreTitle } from '../legato/library';
+import { t as tr } from '../i18n';
+
 
 const FIELDS = [
-  { key: 'title', label: '曲名', placeholder: '未命名的譜' },
-  { key: 'composer', label: '作曲', placeholder: '例如：L. v. Beethoven' },
-  { key: 'lyricist', label: '作詞', placeholder: '' },
-  { key: 'arranger', label: '編曲', placeholder: '' },
-  { key: 'filename', label: '檔名', placeholder: '' },
+  { key: 'title', label: tr("曲名"), placeholder: tr("未命名的譜") },
+  { key: 'composer', label: tr("作曲"), placeholder: tr("例如：L. v. Beethoven") },
+  { key: 'lyricist', label: tr("作詞"), placeholder: '' },
+  { key: 'arranger', label: tr("編曲"), placeholder: '' },
+  { key: 'filename', label: tr("檔名"), placeholder: '' },
 ] as const;
 
 type Key = (typeof FIELDS)[number]['key'];
@@ -56,12 +58,12 @@ export function ScoreInfoDialog({ open, src, onClose, onSave }: Props) {
   return (
     <div className={`modal-root ${open ? 'open' : ''}`} inert={!open}>
       <div className="modal-backdrop" onClick={onClose} />
-      <div className="modal info-dialog" role="dialog" aria-modal="true" aria-label="曲目資訊">
+      <div className="modal info-dialog" role="dialog" aria-modal="true" aria-label={tr("曲目資訊")}>
         <header className="modal-head">
           <div className="modal-title">
-            <h2>曲目資訊</h2>
+            <h2>{tr("曲目資訊")}</h2>
           </div>
-          <button className="icon" onClick={onClose} aria-label="關閉">
+          <button className="icon" onClick={onClose} aria-label={tr("關閉")}>
             ✕
           </button>
         </header>
@@ -82,14 +84,14 @@ export function ScoreInfoDialog({ open, src, onClose, onSave }: Props) {
               />
             </label>
           ))}
-          <p className="setting-note">檔名是下載、分享時用的名字，空白就用曲名。</p>
+          <p className="setting-note">{tr("檔名是下載、分享時用的名字，空白就用曲名。")}</p>
           <button type="submit" hidden />
         </form>
         <footer className="modal-foot">
           <button className="ghost" onClick={onClose}>
-            取消
+            {tr("取消")}
           </button>
-          <button onClick={save}>儲存</button>
+          <button onClick={save}>{tr("儲存")}</button>
         </footer>
       </div>
     </div>

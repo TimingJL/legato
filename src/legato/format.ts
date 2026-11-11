@@ -19,6 +19,8 @@ import { DEFAULT_INSTRUMENT, findInstrument } from './instruments';
 import { findTransposition } from './transpositions';
 import { isDrums, percmapDirectives } from './drums';
 import { beamVoice } from './beam';
+import { t as tr } from '../i18n';
+
 
 export interface Voice {
   name: string;
@@ -107,7 +109,7 @@ export function parseLegato(src: string, opts: RenderOptions = {}): ParseResult 
 
     if (line.startsWith('## ')) {
       const m = line.slice(3).match(/^(.*?)\s*(?:\{(.*)\})?\s*$/);
-      const name = (m?.[1] ?? '').trim() || `聲部 ${score.voices.length + 1}`;
+      const name = (m?.[1] ?? '').trim() || tr("聲部 {p0}", { p0: score.voices.length + 1 });
       const voice: Voice = {
         name,
         clef: 'treble',
@@ -123,17 +125,17 @@ export function parseLegato(src: string, opts: RenderOptions = {}): ParseResult 
         const val = rest.join(':').trim();
         if (key === 'clef') {
           if (CLEFS.has(val)) voice.clef = val;
-          else errors.push(`第 ${lineNo} 行：不認得的譜號「${val}」`);
+          else errors.push(tr("第 {lineNo} 行：不認得的譜號「{val}」", { lineNo: lineNo, val: val }));
         } else if (key === 'instrument') {
           const inst = findInstrument(val);
           if (inst) voice.instrument = inst.id;
-          else errors.push(`第 ${lineNo} 行：不認得的樂器「${val}」`);
+          else errors.push(tr("第 {lineNo} 行：不認得的樂器「{val}」", { lineNo: lineNo, val: val }));
         } else if (key === 'in') {
           const t = findTransposition(val);
           if (t) voice.transposition = t.id;
-          else errors.push(`第 ${lineNo} 行：不認得的樂器調「${val}」`);
+          else errors.push(tr("第 {lineNo} 行：不認得的樂器調「{val}」", { lineNo: lineNo, val: val }));
         } else {
-          errors.push(`第 ${lineNo} 行：不認得的聲部設定「${key}」`);
+          errors.push(tr("第 {lineNo} 行：不認得的聲部設定「{key}」", { lineNo: lineNo, key: key }));
         }
       }
       // A drum kit always reads a percussion staff and never transposes.
@@ -154,7 +156,7 @@ export function parseLegato(src: string, opts: RenderOptions = {}): ParseResult 
     if (!current) {
       const m = line.match(/^([A-Za-z]+)\s*:\s*(.*)$/);
       if (!m) {
-        errors.push(`第 ${lineNo} 行：聲部（## 名稱）之前只能寫標頭設定`);
+        errors.push(tr("第 {lineNo} 行：聲部（## 名稱）之前只能寫標頭設定", { lineNo: lineNo }));
         return;
       }
       const key = m[1].toLowerCase();
@@ -166,13 +168,13 @@ export function parseLegato(src: string, opts: RenderOptions = {}): ParseResult 
         case 'tempo': {
           const n = Number(val);
           if (Number.isFinite(n) && n > 0) score.tempo = n;
-          else errors.push(`第 ${lineNo} 行：速度要是正數`);
+          else errors.push(tr("第 {lineNo} 行：速度要是正數", { lineNo: lineNo }));
           break;
         }
         case 'transpose': {
           const n = Number(val);
           if (Number.isInteger(n)) score.transpose = n;
-          else errors.push(`第 ${lineNo} 行：轉調要是整數（半音數）`);
+          else errors.push(tr("第 {lineNo} 行：轉調要是整數（半音數）", { lineNo: lineNo }));
           break;
         }
         default: score.meta[key] = val;
@@ -190,7 +192,7 @@ export function parseLegato(src: string, opts: RenderOptions = {}): ParseResult 
     }
   });
 
-  if (score.voices.length === 0) errors.push('還沒有任何聲部，用「## 名稱」開始一個聲部');
+  if (score.voices.length === 0) errors.push(tr("還沒有任何聲部，用「## 名稱」開始一個聲部"));
 
   const { abc, writtenOffsets, lineMap } = toAbc(score, opts, errors);
   return { score, abc, writtenOffsets, lineMap, errors };
@@ -225,7 +227,7 @@ export function toAbc(
   const out: string[] = ['X:1'];
   if (score.title) out.push(`T:${score.title}`);
   if (score.meta.composer) out.push(`C:${score.meta.composer}`);
-  if (score.meta.arranger) out.push(`C:編曲 ${score.meta.arranger}`);
+  if (score.meta.arranger) out.push(tr("C:編曲 {arranger}", { arranger: score.meta.arranger }));
   if (score.meta.lyricist) out.push(`A:${score.meta.lyricist}`);
   out.push(`M:${score.meter}`, `L:${score.unit}`, `Q:1/4=${score.tempo}`);
   // Composer / lyricist line: smaller than abcjs's default 14pt so it doesn't compete with the title.
@@ -273,7 +275,7 @@ export function toAbc(
         pushVoiceLines(i, v, t.lines);
         return;
       } catch {
-        errors.push(`「${v.name}」轉成移調樂器譜時失敗，先顯示實際音高`);
+        errors.push(tr("「{name}」轉成移調樂器譜時失敗，先顯示實際音高", { name: v.name }));
         writtenOffsets[i] = 0;
       }
     }

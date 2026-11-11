@@ -1,3 +1,4 @@
+import { t as tr } from '../i18n';
 // Key names and the semitone math behind the key picker.
 
 export interface KeyInfo {
@@ -23,7 +24,7 @@ export function parseKey(key: string): KeyInfo | null {
 
 export function keyName(pc: number, minor: boolean): string {
   const p = ((pc % 12) + 12) % 12;
-  return minor ? `${MINOR[p]} 小調` : `${MAJOR[p]} 大調`;
+  return minor ? tr("{p0} 小調", { p0: MINOR[p] }) : tr("{p0} 大調", { p0: MAJOR[p] });
 }
 
 /** All 12 keys of the same mode, for the picker. */

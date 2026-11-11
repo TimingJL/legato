@@ -4,6 +4,8 @@ import { abcToLegato, isAbc } from './abc';
 import { checkScore, type ScoreIssue } from './validate';
 import { isMusicXmlFile, musicXmlToLegato, readMusicXml } from './musicxml';
 import { OMR_URL, pendingJob, recognizeScore, waitForJob, type PendingJob } from './omr';
+import { t as tr } from '../i18n';
+
 
 export interface ImportOutcome {
   text: string;
@@ -52,7 +54,7 @@ function toBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
-    reader.onerror = () => reject(new Error('讀取檔案失敗'));
+    reader.onerror = () => reject(new Error(tr("讀取檔案失敗")));
     reader.readAsDataURL(file);
   });
 }
@@ -83,10 +85,10 @@ async function fromRecognized(mxl: File, name: string, hash: string): Promise<Im
   const issues = checkScore(text);
   cacheSet(`omr:${hash}`, { text, issues });
   return {
-    text: withIssueNotes(text, issues, '自動辨識：下列地方需要對照原譜確認'),
+    text: withIssueNotes(text, issues, tr("自動辨識：下列地方需要對照原譜確認")),
     message: issues.length
-      ? `辨識完成，有 ${issues.length} 個地方需要對照原譜確認`
-      : '辨識完成。建議播放聽一次，再對照原譜檢查',
+      ? tr("辨識完成，有 {length} 個地方需要對照原譜確認", { length: issues.length })
+      : tr("辨識完成。建議播放聽一次，再對照原譜檢查"),
   };
 }
 
@@ -116,8 +118,8 @@ export async function importFile(
     const text = isAbc(raw) ? abcToLegato(raw.slice(raw.search(/^\s*X:/m))) : raw;
     const issues = checkScore(text);
     return {
-      text: withIssueNotes(text, issues, '匯入檢查：下列地方需要確認'),
-      message: issues.length ? `已匯入，有 ${issues.length} 個地方需要確認` : '已匯入',
+      text: withIssueNotes(text, issues, tr("匯入檢查：下列地方需要確認")),
+      message: issues.length ? tr("已匯入，有 {length} 個地方需要確認", { length: issues.length }) : tr("已匯入"),
     };
   }
 
@@ -125,13 +127,13 @@ export async function importFile(
     const text = musicXmlToLegato(await readMusicXml(file), file.name.replace(/\.[^.]+$/, ''));
     const issues = checkScore(text);
     return {
-      text: withIssueNotes(text, issues, 'MusicXML 匯入檢查：下列地方需要確認'),
-      message: issues.length ? `已從 MusicXML 匯入，有 ${issues.length} 個地方需要確認` : '已從 MusicXML 匯入',
+      text: withIssueNotes(text, issues, tr("MusicXML 匯入檢查：下列地方需要確認")),
+      message: issues.length ? tr("已從 MusicXML 匯入，有 {length} 個地方需要確認", { length: issues.length }) : tr("已從 MusicXML 匯入"),
     };
   }
 
   if (!RECOGNIZABLE.includes(file.type) && !isHeic(file)) {
-    throw new Error('只能匯入文字檔（.txt）、MusicXML（.musicxml、.mxl、.xml）、PDF 或圖片（JPG、PNG、HEIC、WebP）');
+    throw new Error(tr("只能匯入文字檔（.txt）、MusicXML（.musicxml、.mxl、.xml）、PDF 或圖片（JPG、PNG、HEIC、WebP）"));
   }
 
   // The same file is never sent for recognition twice.
@@ -142,20 +144,20 @@ export async function importFile(
     const done = cacheGet(key);
     if (done) {
       return {
-        text: withIssueNotes(done.text, done.issues, '自動辨識：下列地方需要對照原譜確認'),
-        message: '這個檔案辨識過了，直接使用上次的結果',
+        text: withIssueNotes(done.text, done.issues, tr("自動辨識：下列地方需要對照原譜確認")),
+        message: tr("這個檔案辨識過了，直接使用上次的結果"),
       };
     }
     return fromRecognized(await recognizeScore(file, hash, onProgress, signal), file.name, hash);
   }
 
-  if (isHeic(file)) throw new Error('AI 辨識讀不了 HEIC 照片，請先轉成 JPG，或改用自動辨識');
+  if (isHeic(file)) throw new Error(tr("AI 辨識讀不了 HEIC 照片，請先轉成 JPG，或改用自動辨識"));
 
   const cached = cacheGet(hash);
   if (cached) {
     return {
-      text: withIssueNotes(cached.text, cached.issues, '自動辨識：下列小節拍數不對，請對照原譜修正'),
-      message: '這個檔案辨識過了，直接使用上次的結果（沒有再花費 token）',
+      text: withIssueNotes(cached.text, cached.issues, tr("自動辨識：下列小節拍數不對，請對照原譜修正")),
+      message: tr("這個檔案辨識過了，直接使用上次的結果（沒有再花費 token）"),
     };
   }
 
@@ -166,7 +168,7 @@ export async function importFile(
     signal,
   }).catch((e) => {
     if (signal?.aborted) throw e;
-    throw new Error('連不到辨識服務。請確認是用 npm run dev 啟動的。');
+    throw new Error(tr("連不到辨識服務。請確認是用 npm run dev 啟動的。"));
   });
 
   const body = (await res.json().catch(() => ({}))) as {
@@ -176,16 +178,16 @@ export async function importFile(
   };
   // The deployed site has no recognition server (it runs with `npm run dev` / `preview`).
   if (res.status === 404 || res.status === 405) {
-    throw new Error('線上版還沒開放用 AI 直接辨識照片／PDF。');
+    throw new Error(tr("線上版還沒開放用 AI 直接辨識照片／PDF。"));
   }
-  if (!res.ok || !body.text) throw new Error(body.error ?? `辨識失敗（${res.status}）`);
+  if (!res.ok || !body.text) throw new Error(body.error ?? tr("辨識失敗（{status}）", { status: res.status }));
 
   const issues = body.issues ?? [];
   cacheSet(hash, { text: body.text, issues });
   return {
-    text: withIssueNotes(body.text, issues, '自動辨識：下列小節拍數不對，請對照原譜修正'),
+    text: withIssueNotes(body.text, issues, tr("自動辨識：下列小節拍數不對，請對照原譜修正")),
     message: issues.length
-      ? `辨識完成，有 ${issues.length} 個地方需要對照原譜確認`
-      : '辨識完成。建議播放聽一次，再對照原譜檢查',
+      ? tr("辨識完成，有 {length} 個地方需要對照原譜確認", { length: issues.length })
+      : tr("辨識完成。建議播放聽一次，再對照原譜檢查"),
   };
 }

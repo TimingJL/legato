@@ -1,4 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
+import { t as tr } from '../i18n';
+
 
 export function Drawer(props: {
   side: 'left' | 'right';
@@ -22,7 +24,7 @@ export function Drawer(props: {
       <aside className={`drawer ${props.side}`} role="dialog" aria-label={props.title}>
         <header className="drawer-head">
           <h2>{props.title}</h2>
-          <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
+          <button className="icon" onClick={onClose} aria-label={tr("關閉")}>✕</button>
         </header>
         <div className="drawer-body">{props.children}</div>
       </aside>

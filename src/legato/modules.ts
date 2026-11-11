@@ -1,5 +1,7 @@
 // Imported scores kept so they can be inserted again without recognizing the file twice.
 import { scoreTitle } from './library';
+import { t as tr } from '../i18n';
+
 
 export interface ScoreModule {
   id: string;
@@ -35,7 +37,7 @@ export function rememberModule(list: ScoreModule[], src: string, name?: string):
   if (!src.trim() || list.some((m) => m.src === src)) return list;
   const next: ScoreModule = {
     id: Math.random().toString(36).slice(2, 10),
-    name: (name || scoreTitle(src) || '匯入的譜').slice(0, 80),
+    name: (name || scoreTitle(src) || tr("匯入的譜")).slice(0, 80),
     src,
     updatedAt: Date.now(),
   };

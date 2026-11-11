@@ -4,6 +4,8 @@ import { actions, scoreTitle, type Library } from '../legato/library';
 import { OMR_URL } from '../legato/omr';
 import { ImportDialog } from './ImportDialog';
 import './LibraryDrawer.css';
+import { t as tr } from '../i18n';
+
 
 const CONTACT_NAME = 'Taiming';
 const CONTACT_EMAIL = 'eefozeo@gmail.com';
@@ -35,7 +37,7 @@ export function LibraryDrawer(props: {
   };
 
   // Two-step delete: first click arms, second click deletes.
-  const confirmButton = (id: string, onConfirm: () => void, label = '刪除') =>
+  const confirmButton = (id: string, onConfirm: () => void, label = tr("刪除")) =>
     confirming === id ? (
       <button
         className="danger small"
@@ -46,7 +48,7 @@ export function LibraryDrawer(props: {
         onBlur={() => setConfirming(null)}
         autoFocus
       >
-        確定刪除？
+        {tr("確定刪除？")}
       </button>
     ) : (
       <button className="ghost small" onClick={() => setConfirming(id)} title={label}>
@@ -55,21 +57,21 @@ export function LibraryDrawer(props: {
     );
 
   return (
-    <Drawer side="left" open={props.open} onClose={props.onClose} title="譜庫">
+    <Drawer side="left" open={props.open} onClose={props.onClose} title={tr("譜庫")}>
       <div className="import-row">
         <button
           className="import"
           onClick={() => setImportOpen(true)}
           disabled={props.importing}
         >
-          <span>{props.importing ? '辨識中…' : '⬆ 匯入檔案'}</span>
+          <span>{props.importing ? tr("辨識中…") : tr("⬆ 匯入檔案")}</span>
           {!props.importing && <span className="import-ext">.legato.txt .abc .mxl .pdf .jpg</span>}
         </button>
         <button
           className={`icon${help ? ' on' : ''}`}
           aria-expanded={help}
-          aria-label="匯入與資料說明"
-          title="匯入與資料說明"
+          aria-label={tr("匯入與資料說明")}
+          title={tr("匯入與資料說明")}
           onClick={() => setHelp((v) => !v)}
         >
           ⓘ
@@ -85,19 +87,19 @@ export function LibraryDrawer(props: {
         }}
       />
       <p className="drawer-note privacy-note">
-        🔒 你的專案和譜只存在這個瀏覽器，不會被收集或外流。
-        {OMR_URL && '辨識時檔案暫時傳到伺服器，一小時內刪除。'}
-        清除瀏覽資料會消失，請記得備份。
+        {tr("🔒 你的專案和譜只存在這個瀏覽器，不會被收集或外流。")}
+        {OMR_URL && tr("辨識時檔案暫時傳到伺服器，一小時內刪除。")}
+        {tr("清除瀏覽資料會消失，請記得備份。")}
       </p>
       {help && (
         <div className="drawer-help">
-          <p>可以匯入 Legato 文字檔、ABC、MusicXML，或樂譜的 PDF、照片（自動辨識）。也可以直接把檔案拖進網頁。</p>
+          <p>{tr("可以匯入 Legato 文字檔、ABC、MusicXML，或樂譜的 PDF、照片（自動辨識）。也可以直接把檔案拖進網頁。")}</p>
           <p>
-            想在自己的電腦上辨識 PDF 或照片：下載並安裝{' '}
+            {tr("想在自己的電腦上辨識 PDF 或照片：下載並安裝")}{' '}
             <a href="https://audiveris.com/" target="_blank" rel="noreferrer">
               Audiveris
             </a>
-            ，轉成 MusicXML 再匯入。檔案不會離開你的電腦。
+            {tr("，轉成 MusicXML 再匯入。檔案不會離開你的電腦。")}
           </p>
         </div>
       )}
@@ -117,14 +119,14 @@ export function LibraryDrawer(props: {
                   if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
                   if (e.key === 'Escape') setRenaming(null);
                 }}
-                aria-label="專案名稱"
+                aria-label={tr("專案名稱")}
               />
             ) : (
-              <button className="project-name" onClick={() => setRenaming(p.id)} title="點一下改名">
+              <button className="project-name" onClick={() => setRenaming(p.id)} title={tr("點一下改名")}>
                 📁 {p.name}
               </button>
             )}
-            {confirmButton(p.id, () => setLib((l) => actions.deleteProject(l, p.id)), '刪除專案')}
+            {confirmButton(p.id, () => setLib((l) => actions.deleteProject(l, p.id)), tr("刪除專案"))}
           </div>
           <ul className="score-list">
             {p.scores.map((s) => {
@@ -137,14 +139,14 @@ export function LibraryDrawer(props: {
                   <button
                     className="ghost small"
                     onClick={() => setLib((l) => actions.duplicateScore(l, p.id, s.id))}
-                    title="複製一份"
+                    title={tr("複製一份")}
                   >
                     ⧉
                   </button>
                   <button
                     className="ghost small"
                     onClick={() => props.onExport({ id: s.id, src: s.src })}
-                    title="下載或匯出這份譜"
+                    title={tr("下載或匯出這份譜")}
                   >
                     ⬇
                   </button>
@@ -160,7 +162,7 @@ export function LibraryDrawer(props: {
               props.onClose();
             }}
           >
-            ＋ 新的譜
+            {tr("＋ 新的譜")}
           </button>
         </section>
       ))}
@@ -168,13 +170,13 @@ export function LibraryDrawer(props: {
         className="add-project"
         onClick={() => setLib((l) => actions.addProject(l))}
       >
-        ＋ 新專案
+        {tr("＋ 新專案")}
       </button>
       <footer className="library-about">
         <p className="drawer-note">
-          Legato：看五線譜、分聲部練習。由 {CONTACT_NAME} 製作；有問題、建議或想合作，歡迎來信：
+          {tr("Legato：看五線譜、分聲部練習。由")} {CONTACT_NAME} {tr("製作；有問題、建議或想合作，歡迎來信：")}
         </p>
-        <a className="contact" href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Legato 意見回饋')}`}>
+        <a className="contact" href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(tr("Legato 意見回饋"))}`}>
           ✉ {CONTACT_EMAIL}
         </a>
       </footer>

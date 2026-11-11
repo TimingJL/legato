@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { instrumentGroups } from '../legato/instruments';
 import { TRANSPOSITIONS } from '../legato/transpositions';
+import { t as tr } from '../i18n';
+
 
 export interface VoiceMenuProps {
   at: { left: number; top: number };
@@ -68,11 +70,11 @@ export function VoiceMenu(p: VoiceMenuProps) {
       ref={panel}
       className="voice-menu"
       role="dialog"
-      aria-label={`聲部「${p.name}」`}
+      aria-label={tr("聲部「{name}」", { name: p.name })}
       style={{ left: pos.left, top: pos.top }}
     >
       <label className="vm-field">
-        <span>名稱</span>
+        <span>{tr("名稱")}</span>
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -86,7 +88,7 @@ export function VoiceMenu(p: VoiceMenuProps) {
         />
       </label>
       <label className="vm-field">
-        <span>樂器</span>
+        <span>{tr("樂器")}</span>
         <select value={p.instrument} onChange={(e) => p.onInstrument(e.target.value)}>
           {instrumentGroups().map(([group, list]) => (
             <optgroup key={group} label={group}>
@@ -100,8 +102,8 @@ export function VoiceMenu(p: VoiceMenuProps) {
         </select>
       </label>
       <label className="vm-field">
-        <span>調</span>
-        <select value={p.transposition} onChange={(e) => p.onTransposition(e.target.value)} title="樂器調：例如 B♭ 小號、C 調小號、F 調法國號">
+        <span>{tr("調")}</span>
+        <select value={p.transposition} onChange={(e) => p.onTransposition(e.target.value)} title={tr("樂器調：例如 B♭ 小號、C 調小號、F 調法國號")}>
           {TRANSPOSITIONS.map((t) => (
             <option key={t.id} value={t.id}>
               {t.label}
@@ -110,23 +112,23 @@ export function VoiceMenu(p: VoiceMenuProps) {
         </select>
       </label>
       <div className="vm-row">
-        <button type="button" className="toggle" disabled={!p.canUp} onClick={() => p.onMove(-1)} title="在譜上往上移一個位置">
-          ↑ 上移
+        <button type="button" className="toggle" disabled={!p.canUp} onClick={() => p.onMove(-1)} title={tr("在譜上往上移一個位置")}>
+          {tr("↑ 上移")}
         </button>
-        <button type="button" className="toggle" disabled={!p.canDown} onClick={() => p.onMove(1)} title="在譜上往下移一個位置">
-          ↓ 下移
+        <button type="button" className="toggle" disabled={!p.canDown} onClick={() => p.onMove(1)} title={tr("在譜上往下移一個位置")}>
+          {tr("↓ 下移")}
         </button>
       </div>
       <div className="vm-row">
         <button type="button" className={p.solo ? 'toggle on' : 'toggle'} aria-pressed={p.solo} onClick={p.onSolo}>
-          只聽這部
+          {tr("只聽這部")}
         </button>
         <button type="button" className={p.muted ? 'toggle on' : 'toggle'} aria-pressed={p.muted} onClick={p.onMute}>
-          靜音
+          {tr("靜音")}
         </button>
       </div>
-      <button type="button" className="toggle" onClick={p.onDuplicate} title="複製這個聲部（音符、歌詞、樂器），放在它下面，方便改幾個音">
-        ⧉ 複製這個聲部
+      <button type="button" className="toggle" onClick={p.onDuplicate} title={tr("複製這個聲部（音符、歌詞、樂器），放在它下面，方便改幾個音")}>
+        {tr("⧉ 複製這個聲部")}
       </button>
       {p.canDelete && (
         <button
@@ -134,7 +136,7 @@ export function VoiceMenu(p: VoiceMenuProps) {
           className={confirm ? 'vm-delete confirm' : 'vm-delete'}
           onClick={() => (confirm ? p.onDelete() : setConfirm(true))}
         >
-          {confirm ? '再按一次確定刪除（可以 ⌘Z 復原）' : '刪除這個聲部'}
+          {confirm ? tr("再按一次確定刪除（可以 ⌘Z 復原）") : tr("刪除這個聲部")}
         </button>
       )}
     </div>

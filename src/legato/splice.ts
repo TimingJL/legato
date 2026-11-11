@@ -5,6 +5,8 @@
 import { parseLegato, type Voice } from './format';
 import { restsAt } from './beam';
 import { fraction, lenMul, tokenize } from './tokens';
+import { t as tr } from '../i18n';
+
 
 export type SpliceResult =
   | { ok: true; src: string; brought: number }
@@ -39,8 +41,8 @@ export function spliceScore(
   const { baseMeasures, patchMeasures, prelude, heads, voices } = prepared;
   const brought = patchMeasures[0]?.length ?? 0;
   const total = baseMeasures[0].length;
-  if (from < 1 || to < from || from > total) return { ok: false, reason: '選取的小節不在這份譜裡。' };
-  if (to > total) return { ok: false, reason: `這份譜只有 ${total} 小節。` };
+  if (from < 1 || to < from || from > total) return { ok: false, reason: tr("選取的小節不在這份譜裡。") };
+  if (to > total) return { ok: false, reason: tr("這份譜只有 {total} 小節。", { total: total }) };
 
   const blocks = voices.map((voice, i) => {
     const next = baseMeasures[i].slice();
@@ -59,7 +61,7 @@ export function insertScore(baseSrc: string, patchSrc: string, at: number, mappi
   const { baseMeasures, patchMeasures, prelude, heads, voices } = prepared;
   const brought = patchMeasures[0]?.length ?? 0;
   const total = baseMeasures[0].length;
-  if (at < 1 || at > total + 1) return { ok: false, reason: '插入的位置不在這份譜裡。' };
+  if (at < 1 || at > total + 1) return { ok: false, reason: tr("插入的位置不在這份譜裡。") };
 
   const blocks = voices.map((voice, i) => {
     const next = baseMeasures[i].slice();
@@ -73,10 +75,10 @@ export function insertScore(baseSrc: string, patchSrc: string, at: number, mappi
 /** Remove an inclusive run of measures from every voice. */
 export function deleteMeasures(src: string, from: number, to: number): SpliceResult {
   const score = parseLegato(src).score;
-  if (score.voices.length === 0) return { ok: false, reason: '這份譜還沒有聲部。' };
+  if (score.voices.length === 0) return { ok: false, reason: tr("這份譜還沒有聲部。") };
   const lists = score.voices.map(measuresOf);
   const total = Math.max(...lists.map((list) => list.length));
-  if (from < 1 || to < from || from > total) return { ok: false, reason: '選取的小節不在這份譜裡。' };
+  if (from < 1 || to < from || from > total) return { ok: false, reason: tr("選取的小節不在這份譜裡。") };
   const end = Math.min(to, total);
   const prelude = preludeOf(src);
   const heads = headLines(src);
@@ -106,23 +108,23 @@ function rewrite(
 ): SpliceResult {
   const base = parseLegato(baseSrc);
   const patch = parseLegato(patchSrc);
-  if (base.score.voices.length === 0) return { ok: false, reason: '這份譜還沒有聲部。' };
-  if (patch.score.voices.length === 0) return { ok: false, reason: '匯入的內容裡沒有聲部。' };
-  if (mapping.length !== patch.score.voices.length) return { ok: false, reason: '聲部對應不完整。' };
+  if (base.score.voices.length === 0) return { ok: false, reason: tr("這份譜還沒有聲部。") };
+  if (patch.score.voices.length === 0) return { ok: false, reason: tr("匯入的內容裡沒有聲部。") };
+  if (mapping.length !== patch.score.voices.length) return { ok: false, reason: tr("聲部對應不完整。") };
   const used = new Set<number>();
   for (const target of mapping) {
     if (target === -1) continue;
     if (!Number.isInteger(target) || target < 0 || target >= base.score.voices.length || used.has(target)) {
-      return { ok: false, reason: '同一個聲部不能對到兩次。' };
+      return { ok: false, reason: tr("同一個聲部不能對到兩次。") };
     }
     used.add(target);
   }
-  if (used.size === 0) return { ok: false, reason: '請至少對上一個聲部。' };
+  if (used.size === 0) return { ok: false, reason: tr("請至少對上一個聲部。") };
 
   const baseMeasures = base.score.voices.map(measuresOf);
   const patchMeasures = patch.score.voices.map(measuresOf);
   const brought = Math.max(...mapping.map((target, i) => (target < 0 ? 0 : patchMeasures[i].length)));
-  if (brought < 1) return { ok: false, reason: '對上的聲部裡沒有小節。' };
+  if (brought < 1) return { ok: false, reason: tr("對上的聲部裡沒有小節。") };
   const unit = fraction(base.score.unit);
   const full = fraction(base.score.meter) || 1;
   const slots = Array.from({ length: brought }, (_, i) => {
@@ -137,10 +139,10 @@ function rewrite(
   const gap = barRest(full, base.score.meter, unit);
   const total = baseMeasures[0].length;
   if (place.kind === 'replace') {
-    if (place.from < 1 || place.to < place.from || place.from > total) return { ok: false, reason: '選取的小節不在這份譜裡。' };
-    if (place.to > total) return { ok: false, reason: `這份譜只有 ${total} 小節。` };
+    if (place.from < 1 || place.to < place.from || place.from > total) return { ok: false, reason: tr("選取的小節不在這份譜裡。") };
+    if (place.to > total) return { ok: false, reason: tr("這份譜只有 {total} 小節。", { total: total }) };
   } else if (place.at < 1 || place.at > total + 1) {
-    return { ok: false, reason: '插入的位置不在這份譜裡。' };
+    return { ok: false, reason: tr("插入的位置不在這份譜裡。") };
   }
 
   const heads = headLines(baseSrc);
@@ -209,13 +211,13 @@ function prepare(baseSrc: string, patchSrc: string):
     } {
   const base = parseLegato(baseSrc);
   const patch = parseLegato(patchSrc);
-  if (base.score.voices.length === 0) return { ok: false, reason: '這份譜還沒有聲部。' };
-  if (patch.score.voices.length === 0) return { ok: false, reason: '匯入的內容裡沒有聲部。' };
+  if (base.score.voices.length === 0) return { ok: false, reason: tr("這份譜還沒有聲部。") };
+  if (patch.score.voices.length === 0) return { ok: false, reason: tr("匯入的內容裡沒有聲部。") };
   if (base.score.voices.length !== patch.score.voices.length) {
     return {
       ok: false,
       mappable: true,
-      reason: `聲部數量不一樣（這份 ${base.score.voices.length} 部，匯入 ${patch.score.voices.length} 部）。`,
+      reason: tr("聲部數量不一樣（這份 {length} 部，匯入 {length2} 部）。", { length: base.score.voices.length, length2: patch.score.voices.length }),
     };
   }
   for (let i = 0; i < base.score.voices.length; i++) {
@@ -223,7 +225,7 @@ function prepare(baseSrc: string, patchSrc: string):
     if (reason) return { ok: false, mappable: true, reason };
   }
   const patchMeasures = patch.score.voices.map(measuresOf);
-  if ((patchMeasures[0]?.length ?? 0) === 0) return { ok: false, reason: '匯入的內容裡沒有小節。' };
+  if ((patchMeasures[0]?.length ?? 0) === 0) return { ok: false, reason: tr("匯入的內容裡沒有小節。") };
   return {
     ok: true,
     voices: base.score.voices,
@@ -240,28 +242,28 @@ function written(prelude: string, blocks: string[]): string {
 
 /** Put several imports one after another. Each file is the next page, in the order given. */
 export function joinScores(sources: string[]): SpliceResult {
-  if (sources.length === 0) return { ok: false, reason: '沒有匯入內容。' };
+  if (sources.length === 0) return { ok: false, reason: tr("沒有匯入內容。") };
   if (sources.length === 1) {
     const n = parseLegato(sources[0]).score.voices[0];
     return { ok: true, src: sources[0], brought: n ? measuresOf(n).length : 0 };
   }
   let voices = parseLegato(sources[0]).score.voices;
-  if (voices.length === 0) return { ok: false, reason: '第 1 個檔案裡沒有聲部。' };
+  if (voices.length === 0) return { ok: false, reason: tr("第 1 個檔案裡沒有聲部。") };
   let measures = voices.map(measuresOf);
   const comments = commentLines(sources[0]);
   for (let n = 1; n < sources.length; n++) {
     const extra = parseLegato(sources[n]).score.voices;
-    const label = `第 ${n + 1} 個檔案`;
-    if (extra.length === 0) return { ok: false, reason: `${label}裡沒有聲部。` };
+    const label = tr("第 {p0} 個檔案", { p0: n + 1 });
+    if (extra.length === 0) return { ok: false, reason: tr("{label}裡沒有聲部。", { label: label }) };
     if (extra.length !== voices.length) {
-      return { ok: false, reason: `${label}的聲部數量不一樣（前面 ${voices.length} 部，這個 ${extra.length} 部）。` };
+      return { ok: false, reason: tr("{label}的聲部數量不一樣（前面 {length} 部，這個 {length2} 部）。", { label: label, length: voices.length, length2: extra.length }) };
     }
     for (let i = 0; i < voices.length; i++) {
       const reason = mismatch(voices[i], extra[i]);
       if (reason) return { ok: false, reason: `${label}：${reason}` };
     }
     const added = extra.map(measuresOf);
-    if ((added[0]?.length ?? 0) === 0) return { ok: false, reason: `${label}裡沒有小節。` };
+    if ((added[0]?.length ?? 0) === 0) return { ok: false, reason: tr("{label}裡沒有小節。", { label: label }) };
     measures = measures.map((list, i) => [...list, ...added[i]]);
     for (const line of commentLines(sources[n])) {
       if (!comments.includes(line)) comments.push(line);
@@ -282,12 +284,12 @@ export function joinScores(sources: string[]): SpliceResult {
 
 function mismatch(base: Voice, patch: Voice): string | null {
   if (base.clef !== patch.clef) {
-    return `「${base.name}」和匯入的「${patch.name}」譜號不一樣，沒有換。`;
+    return tr("「{name}」和匯入的「{name2}」譜號不一樣，沒有換。", { name: base.name, name2: patch.name });
   }
   const a = median(base);
   const b = median(patch);
   if (a !== null && b !== null && Math.abs(a - b) > 8) {
-    return `「${base.name}」和匯入的「${patch.name}」音高差太多，沒有換。`;
+    return tr("「{name}」和匯入的「{name2}」音高差太多，沒有換。", { name: base.name, name2: patch.name });
   }
   return null;
 }

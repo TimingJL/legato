@@ -5,15 +5,17 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { OMR_URL } from '../legato/omr';
 import './ImportDialog.css';
+import { t as tr } from '../i18n';
+
 
 export const IMPORT_ACCEPT =
   '.legato.txt,.txt,.legato,.abc,.musicxml,.mxl,.xml,text/plain,application/pdf,image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif';
 
 const KINDS: { name: string; ext: string; note: string }[] = [
-  { name: 'Legato 檔', ext: '.legato.txt', note: '從 Legato 下載或別人傳來的譜' },
-  { name: 'MusicXML', ext: '.musicxml .mxl .xml', note: 'MuseScore、Sibelius、Finale 匯出的檔案' },
-  { name: 'ABC', ext: '.abc', note: 'ABC 記譜法的文字檔' },
-  { name: 'PDF、照片', ext: '.pdf .jpg .png .heic', note: '自動辨識成譜，請再對照原譜檢查' },
+  { name: tr("Legato 檔"), ext: '.legato.txt', note: tr("從 Legato 下載或別人傳來的譜") },
+  { name: 'MusicXML', ext: '.musicxml .mxl .xml', note: tr("MuseScore、Sibelius、Finale 匯出的檔案") },
+  { name: 'ABC', ext: '.abc', note: tr("ABC 記譜法的文字檔") },
+  { name: tr("PDF、照片"), ext: '.pdf .jpg .png .heic', note: tr("自動辨識成譜，請再對照原譜檢查") },
 ];
 
 export function ImportDialog(props: { open: boolean; onClose: () => void; onFile: (file: File) => void }) {
@@ -34,10 +36,10 @@ export function ImportDialog(props: { open: boolean; onClose: () => void; onFile
   return createPortal(
     <div className="modal-root open">
       <div className="modal-backdrop" onClick={props.onClose} />
-      <div className="modal import-dialog" role="dialog" aria-modal="true" aria-label="匯入檔案">
+      <div className="modal import-dialog" role="dialog" aria-modal="true" aria-label={tr("匯入檔案")}>
         <header className="modal-head">
-          <h2>匯入檔案</h2>
-          <button className="icon" onClick={props.onClose} aria-label="關閉">
+          <h2>{tr("匯入檔案")}</h2>
+          <button className="icon" onClick={props.onClose} aria-label={tr("關閉")}>
             ✕
           </button>
         </header>
@@ -51,8 +53,8 @@ export function ImportDialog(props: { open: boolean; onClose: () => void; onFile
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHot(false);
             }}
           >
-            <strong>把檔案拖到這裡</strong>
-            <span>或點這裡選擇檔案</span>
+            <strong>{tr("把檔案拖到這裡")}</strong>
+            <span>{tr("或點這裡選擇檔案")}</span>
           </button>
           <ul className="import-kinds">
             {KINDS.map((k) => (
@@ -63,7 +65,7 @@ export function ImportDialog(props: { open: boolean; onClose: () => void; onFile
               </li>
             ))}
           </ul>
-          {OMR_URL && <p className="setting-note">辨識時檔案暫時傳到伺服器，一小時內刪除。</p>}
+          {OMR_URL && <p className="setting-note">{tr("辨識時檔案暫時傳到伺服器，一小時內刪除。")}</p>}
         </div>
         <input
           ref={fileRef}

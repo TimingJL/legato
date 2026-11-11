@@ -5,24 +5,26 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { instrumentGroups } from '../legato/instruments';
 import { DRUMS } from '../legato/drums';
+import { t as tr } from '../i18n';
+
 
 export const DURATIONS = [
-  { value: 1, title: '全音符', key: 'W' },
-  { value: 1 / 2, title: '二分音符', key: 'H' },
-  { value: 1 / 4, title: '四分音符', key: 'Q' },
-  { value: 1 / 8, title: '八分音符', key: 'E' },
-  { value: 1 / 16, title: '十六分音符', key: 'S' },
+  { value: 1, title: tr("全音符"), key: 'W' },
+  { value: 1 / 2, title: tr("二分音符"), key: 'H' },
+  { value: 1 / 4, title: tr("四分音符"), key: 'Q' },
+  { value: 1 / 8, title: tr("八分音符"), key: 'E' },
+  { value: 1 / 16, title: tr("十六分音符"), key: 'S' },
 ];
 
 const DEGREES = ['Do', 'Re', 'Mi', 'Fa', 'Sol', 'La', 'Si'];
 
 const DYNAMICS = [
-  { name: 'pp', title: '很弱' },
-  { name: 'p', title: '弱' },
-  { name: 'mp', title: '中弱' },
-  { name: 'mf', title: '中強' },
-  { name: 'f', title: '強' },
-  { name: 'ff', title: '很強' },
+  { name: 'pp', title: tr("很弱") },
+  { name: 'p', title: tr("弱") },
+  { name: 'mp', title: tr("中弱") },
+  { name: 'mf', title: tr("中強") },
+  { name: 'f', title: tr("強") },
+  { name: 'ff', title: tr("很強") },
 ];
 
 export interface EditActions {
@@ -48,7 +50,7 @@ export interface EditActions {
 
 // Key signatures by their sharps and flats (named by the major key).
 const KEY_CHOICES: { key: string; label: string; sig: string }[] = [
-  { key: 'C', label: 'C', sig: '無' },
+  { key: 'C', label: 'C', sig: tr("無") },
   { key: 'G', label: 'G', sig: '1♯' },
   { key: 'D', label: 'D', sig: '2♯' },
   { key: 'A', label: 'A', sig: '3♯' },
@@ -285,11 +287,11 @@ function LyricField(props: { text: string; held: boolean; onCommit: (text: strin
   };
   return (
     <label className="tb-lyric">
-      <span>歌詞</span>
+      <span>{tr("歌詞")}</span>
       <input
         value={text}
-        placeholder={props.held ? '接著唱上一個字' : '這個音的字'}
-        aria-label="這個音的歌詞"
+        placeholder={props.held ? tr("接著唱上一個字") : tr("這個音的字")}
+        aria-label={tr("這個音的歌詞")}
         onChange={(e) => setText(e.target.value)}
         onBlur={() => commit(text)}
         onKeyDown={(e) => {
@@ -306,9 +308,9 @@ function LyricField(props: { text: string; held: boolean; onCommit: (text: strin
         disabled={!props.text && !props.held}
         onMouseDown={keepFocus}
         onClick={() => props.onCommit('')}
-        title="拿掉這個音的歌詞"
+        title={tr("拿掉這個音的歌詞")}
       >
-        刪除
+        {tr("刪除")}
       </button>
     </label>
   );
@@ -347,11 +349,11 @@ export function EditToolbar(props: {
   };
 
   return (
-    <div className="doc-toolbar" role="toolbar" aria-label="譜面編輯工具" onMouseDown={noFocus}>
-      <Btn title="復原（⌘/Ctrl+Z）" onClick={edit.undo} disabled={!props.canUndo}>
+    <div className="doc-toolbar" role="toolbar" aria-label={tr("譜面編輯工具")} onMouseDown={noFocus}>
+      <Btn title={tr("復原（⌘/Ctrl+Z）")} onClick={edit.undo} disabled={!props.canUndo}>
         {Icon.undo}
       </Btn>
-      <Btn title="重做（⌘/Ctrl+Shift+Z）" onClick={edit.redo} disabled={!props.canRedo}>
+      <Btn title={tr("重做（⌘/Ctrl+Shift+Z）")} onClick={edit.redo} disabled={!props.canRedo}>
         {Icon.redo}
       </Btn>
       <Sep />
@@ -360,7 +362,7 @@ export function EditToolbar(props: {
         ? DRUMS.map((d) => (
             <Btn
               key={d.n}
-              title={`${d.label}（${d.n}；Shift+${d.n} 疊加在同一拍）`}
+              title={tr("{label}（{n}；Shift+{n2} 疊加在同一拍）", { label: d.label, n: d.n, n2: d.n })}
               onClick={() => edit.degree(d.n)}
               className="tb-drum"
             >
@@ -373,27 +375,27 @@ export function EditToolbar(props: {
               {k + 1}
             </Btn>
           ))}
-      <Btn title="休止符（0）" onClick={() => edit.degree(0)} className="tb-rest">
+      <Btn title={tr("休止符（0）")} onClick={() => edit.degree(0)} className="tb-rest">
         {Icon.rest}
-        <span className="tb-rest-label">休止</span>
+        <span className="tb-rest-label">{tr("休止")}</span>
       </Btn>
-      <Btn title="在後面新增一個音（+）" onClick={edit.add} className="tb-add">
+      <Btn title={tr("在後面新增一個音（+）")} onClick={edit.add} className="tb-add">
         ＋
       </Btn>
       <Sep />
 
       {!props.drums && (
         <>
-          <Btn title="升半音（↑）" onClick={() => edit.semitone(1)} className="tb-glyph">
+          <Btn title={tr("升半音（↑）")} onClick={() => edit.semitone(1)} className="tb-glyph">
             ♯
           </Btn>
-          <Btn title="降半音（↓）" onClick={() => edit.semitone(-1)} className="tb-glyph">
+          <Btn title={tr("降半音（↓）")} onClick={() => edit.semitone(-1)} className="tb-glyph">
             ♭
           </Btn>
-          <Btn title="高八度（⌘/Ctrl+↑）" onClick={() => edit.octave(1)} className="tb-small">
+          <Btn title={tr("高八度（⌘/Ctrl+↑）")} onClick={() => edit.octave(1)} className="tb-small">
             8va
           </Btn>
-          <Btn title="低八度（⌘/Ctrl+↓）" onClick={() => edit.octave(-1)} className="tb-small">
+          <Btn title={tr("低八度（⌘/Ctrl+↓）")} onClick={() => edit.octave(-1)} className="tb-small">
             8vb
           </Btn>
           <Sep />
@@ -410,15 +412,15 @@ export function EditToolbar(props: {
           <NoteIcon value={d.value} />
         </Btn>
       ))}
-      <Btn title="附點（.）" on={dotted} onClick={edit.dot}>
+      <Btn title={tr("附點（.）")} on={dotted} onClick={edit.dot}>
         {Icon.dot}
       </Btn>
-      <Btn title="連結線，接到下一個音（-）" onClick={edit.tie}>
+      <Btn title={tr("連結線，接到下一個音（-）")} onClick={edit.tie}>
         {Icon.tie}
       </Btn>
       <Sep />
 
-      <Menu title="力度" label={<span className={dynamic ? 'tb-dyn' : 'tb-dyn none'}>{dynamic?.name ?? 'mf'}</span>}>
+      <Menu title={tr("力度")} label={<span className={dynamic ? 'tb-dyn' : 'tb-dyn none'}>{dynamic?.name ?? 'mf'}</span>}>
         {(close) => (
           <>
             {DYNAMICS.map((d) => (
@@ -449,30 +451,30 @@ export function EditToolbar(props: {
                   close();
                 }}
               >
-                拿掉力度記號
+                {tr("拿掉力度記號")}
               </button>
             )}
           </>
         )}
       </Menu>
-      <Btn title="延長記號" on={decorations.includes('fermata')} onClick={() => edit.decoration('fermata')}>
+      <Btn title={tr("延長記號")} on={decorations.includes('fermata')} onClick={() => edit.decoration('fermata')}>
         {Icon.fermata}
       </Btn>
-      <Btn title="斷音" on={decorations.includes('staccato')} onClick={() => edit.decoration('staccato')}>
+      <Btn title={tr("斷音")} on={decorations.includes('staccato')} onClick={() => edit.decoration('staccato')}>
         {Icon.staccato}
       </Btn>
-      <Btn title="重音" on={decorations.includes('accent')} onClick={() => edit.decoration('accent')}>
+      <Btn title={tr("重音")} on={decorations.includes('accent')} onClick={() => edit.decoration('accent')}>
         {Icon.accent}
       </Btn>
       <Sep />
 
-      <Btn title="上一個音（←）" onClick={() => edit.move(-1)}>
+      <Btn title={tr("上一個音（←）")} onClick={() => edit.move(-1)}>
         {Icon.left}
       </Btn>
-      <Btn title="下一個音（→）" onClick={() => edit.move(1)}>
+      <Btn title={tr("下一個音（→）")} onClick={() => edit.move(1)}>
         {Icon.right}
       </Btn>
-      <Btn title="刪除這個音，變成休止符（Backspace）" onClick={edit.remove}>
+      <Btn title={tr("刪除這個音，變成休止符（Backspace）")} onClick={edit.remove}>
         {Icon.trash}
       </Btn>
       <Sep />
@@ -485,12 +487,12 @@ export function EditToolbar(props: {
         />
       )}
 
-      <Menu title="調號：從這一小節開始換調" wide label={<span className="tb-label">♯♭ 調號</span>}>
+      <Menu title={tr("調號：從這一小節開始換調")} wide label={<span className="tb-label">{tr("♯♭ 調號")}</span>}>
         {(close) =>
           props.keyHere ? (
             <div className="tb-groups">
               <p className="tb-menu-title">
-                從第 {props.keyHere.measure} 小節開始換成（所有聲部一起換）：
+                {tr("從第")} {props.keyHere.measure} {tr("小節開始換成（所有聲部一起換）：")}
               </p>
               <div className="tb-chips tb-key-chips">
                 {KEY_CHOICES.map((k) => {
@@ -513,7 +515,7 @@ export function EditToolbar(props: {
                   );
                 })}
               </div>
-              <p className="tb-menu-title tb-menu-note">音符照新的調號讀：沒寫臨時記號的音會跟著變。</p>
+              <p className="tb-menu-title tb-menu-note">{tr("音符照新的調號讀：沒寫臨時記號的音會跟著變。")}</p>
               {props.keyHere.changesHere && (
                 <button
                   type="button"
@@ -525,20 +527,20 @@ export function EditToolbar(props: {
                     close();
                   }}
                 >
-                  取消這裡的換調（沿用前面的調號）
+                  {tr("取消這裡的換調（沿用前面的調號）")}
                 </button>
               )}
             </div>
           ) : (
-            <p className="tb-menu-title">先點一個音，選好要從哪一小節開始換調。</p>
+            <p className="tb-menu-title">{tr("先點一個音，選好要從哪一小節開始換調。")}</p>
           )
         }
       </Menu>
 
-      <Menu title="新增聲部" wide label={<span className="tb-label">{Icon.staff} 聲部</span>}>
+      <Menu title={tr("新增聲部")} wide label={<span className="tb-label">{Icon.staff} {tr("聲部")}</span>}>
         {(close) => (
           <div className="tb-groups">
-            <p className="tb-menu-title">新增一個聲部（樂器）</p>
+            <p className="tb-menu-title">{tr("新增一個聲部（樂器）")}</p>
             {instrumentGroups().map(([group, list]) => (
               <div key={group} className="tb-group">
                 <span className="tb-group-name">{group}</span>
@@ -572,61 +574,61 @@ export function EditToolbar(props: {
                   close();
                 }}
               >
-                刪除目前聲部「{props.voiceName}」
+                {tr("刪除目前聲部「{name}」", { name: props.voiceName })}
               </button>
             )}
           </div>
         )}
       </Menu>
 
-      <Btn title="曲目資訊：曲名、作曲、作詞、檔名" onClick={props.onInfo}>
-        <span className="tb-label">曲目資訊</span>
+      <Btn title={tr("曲目資訊：曲名、作曲、作詞、檔名")} onClick={props.onInfo}>
+        <span className="tb-label">{tr("曲目資訊")}</span>
       </Btn>
       <span className="tb-spacer" />
       <span className="tb-status">{props.status}</span>
-      <Menu title="鍵盤快捷鍵" label={<span className="tb-small">⌨</span>}>
+      <Menu title={tr("鍵盤快捷鍵")} label={<span className="tb-small">⌨</span>}>
         {() => (
           <dl className="tb-keys">
             {props.drums ? (
               <>
                 <dt>1–9</dt>
-                <dd>換成大鼓、小鼓、腳踏鈸…（鼓的聲部）</dd>
+                <dd>{tr("換成大鼓、小鼓、腳踏鈸…（鼓的聲部）")}</dd>
                 <dt>Shift 1–9</dt>
-                <dd>把那個鼓疊加在同一拍（再按一次拿掉）</dd>
+                <dd>{tr("把那個鼓疊加在同一拍（再按一次拿掉）")}</dd>
               </>
             ) : (
               <>
                 <dt>1–7</dt>
-                <dd>把選中的音改成 Do–Si（{props.keyLabel}）</dd>
+                <dd>{tr("把選中的音改成 Do–Si（{key}）", { key: props.keyLabel })}</dd>
               </>
             )}
             <dt>0</dt>
-            <dd>改成休止符</dd>
+            <dd>{tr("改成休止符")}</dd>
             <dt>+</dt>
-            <dd>在後面新增一個音</dd>
+            <dd>{tr("在後面新增一個音")}</dd>
             <dt>↑ ↓</dt>
-            <dd>升降半音</dd>
+            <dd>{tr("升降半音")}</dd>
             <dt>⌘/Ctrl ↑ ↓</dt>
-            <dd>升降八度</dd>
+            <dd>{tr("升降八度")}</dd>
             <dt>← →</dt>
-            <dd>上一個／下一個音</dd>
+            <dd>{tr("上一個／下一個音")}</dd>
             <dt>Alt ↑ ↓</dt>
-            <dd>換聲部</dd>
+            <dd>{tr("換聲部")}</dd>
             <dt>W H Q E S</dt>
-            <dd>全、二分、四分、八分、十六分音符</dd>
+            <dd>{tr("全、二分、四分、八分、十六分音符")}</dd>
             <dt>. -</dt>
-            <dd>附點、連結線</dd>
+            <dd>{tr("附點、連結線")}</dd>
             <dt>Backspace</dt>
-            <dd>往前刪（變成休止符，連按一直往前）</dd>
+            <dd>{tr("往前刪（變成休止符，連按一直往前）")}</dd>
             <dt>Delete</dt>
-            <dd>只刪選中的音</dd>
+            <dd>{tr("只刪選中的音")}</dd>
             <dt>⌘/Ctrl Z</dt>
-            <dd>復原（加 Shift 重做）</dd>
+            <dd>{tr("復原（加 Shift 重做）")}</dd>
           </dl>
         )}
       </Menu>
-      <button type="button" className="tb-done" onClick={props.onDone} title="結束編輯（回到播放與選取）">
-        完成
+      <button type="button" className="tb-done" onClick={props.onDone} title={tr("結束編輯（回到播放與選取）")}>
+        {tr("完成")}
       </button>
     </div>
   );

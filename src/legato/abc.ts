@@ -1,3 +1,4 @@
+import { t as tr } from '../i18n';
 // Standard ABC notation (abc 2.1) → Legato. Legato's notes already are ABC,
 // so this only rewrites the frame: header fields become Legato headers, each
 // V: voice becomes a `## voice`, and w: lyric lines become `>` lines.
@@ -179,7 +180,7 @@ export function abcToLegato(abc: string): string {
 
   const named = voices.filter((v) => v.lines.some((l) => !l.startsWith('//')));
   named.forEach((v, i) => {
-    const name = v.name || (named.length === 1 ? '旋律' : `聲部 ${i + 1}`);
+    const name = v.name || (named.length === 1 ? tr("旋律") : tr("聲部 {p0}", { p0: i + 1 }));
     const instrument = v.clef === 'perc' ? 'drums' : guessInstrument(v.name || v.id);
     const clef = v.clef || (named.length === 1 ? keyClef : '');
     const attrs = [`instrument: ${instrument}`];

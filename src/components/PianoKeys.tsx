@@ -2,6 +2,8 @@
 // note in (Shift adds it to the chord). Keys of the selected note light up.
 import { useEffect, useRef, useState } from 'react';
 import { ChevronIcon } from './Icons';
+import { t as tr } from '../i18n';
+
 
 const OPEN_KEY = 'legato.pianoOpen';
 
@@ -76,13 +78,13 @@ export function PianoKeys(props: {
         onMouseDown={keepFocus}
         onClick={toggle}
         aria-expanded={open}
-        title={open ? '收起鋼琴（按一下琴鍵換成這個音，Shift＋按加進和弦）' : '打開鋼琴'}
-        aria-label={open ? '收起鋼琴' : '打開鋼琴'}
+        title={open ? tr("收起鋼琴（按一下琴鍵換成這個音，Shift＋按加進和弦）") : tr("打開鋼琴")}
+        aria-label={open ? tr("收起鋼琴") : tr("打開鋼琴")}
       >
         <ChevronIcon dir={open ? 'down' : 'up'} />
       </button>
       {open && (
-    <div className="piano-scroll" ref={scroller} role="group" aria-label="鋼琴鍵盤：按一下輸入這個音，按住 Shift 加進和弦">
+    <div className="piano-scroll" ref={scroller} role="group" aria-label={tr("鋼琴鍵盤：按一下輸入這個音，按住 Shift 加進和弦")}>
       <div className="piano-keys" style={{ width: `${whites.length * 28}px` }}>
         {whites.map((m, i) => {
           const letter = NAMES[WHITE_PC.indexOf(m % 12)];
@@ -96,7 +98,7 @@ export function PianoKeys(props: {
               style={{ left: `${i * 28}px` }}
               onMouseDown={keepFocus}
               onClick={press(m)}
-              title={`${name}（Shift：加進和弦）`}
+              title={tr("{name}（Shift：加進和弦）", { name: name })}
               aria-label={name}
               aria-pressed={activeSet.has(m)}
             >
@@ -117,7 +119,7 @@ export function PianoKeys(props: {
               style={{ left: `${below * 28 + 19}px` }}
               onMouseDown={keepFocus}
               onClick={press(m)}
-              title={`${name}（Shift：加進和弦）`}
+              title={tr("{name}（Shift：加進和弦）", { name: name })}
               aria-label={name}
               aria-pressed={activeSet.has(m)}
             />

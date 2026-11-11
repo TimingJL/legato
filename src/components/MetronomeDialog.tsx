@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { t as tr } from '../i18n';
+
 
 const MIN_BPM = 30;
 const MAX_BPM = 300;
@@ -38,10 +40,10 @@ export function MetronomeDialog(props: {
   return (
     <div className={`modal-root ${open ? 'open' : ''}`} inert={!open}>
       <div className="modal-backdrop" onClick={onClose} />
-      <div className="modal metro-dialog" role="dialog" aria-modal="true" aria-label="節拍器">
+      <div className="modal metro-dialog" role="dialog" aria-modal="true" aria-label={tr("節拍器")}>
         <header className="modal-head">
-          <h2>節拍器</h2>
-          <button className="icon" onClick={onClose} aria-label="關閉">
+          <h2>{tr("節拍器")}</h2>
+          <button className="icon" onClick={onClose} aria-label={tr("關閉")}>
             ✕
           </button>
         </header>
@@ -53,13 +55,13 @@ export function MetronomeDialog(props: {
           </div>
           <p className="metro-now">
             {props.running && props.measure && props.beat
-              ? `第 ${props.measure} 小節 · 第 ${props.beat} 拍`
-              : '按開始打拍'}
+              ? tr("第 {measure} 小節 · 第 {beat} 拍", { measure: props.measure, beat: props.beat })
+              : tr("按開始打拍")}
           </p>
 
-          <h3>速度</h3>
+          <h3>{tr("速度")}</h3>
           <div className="tempo">
-            <button onClick={() => props.onBpm(props.bpm - 4)} aria-label="慢一點">
+            <button onClick={() => props.onBpm(props.bpm - 4)} aria-label={tr("慢一點")}>
               −
             </button>
             <label>
@@ -75,18 +77,18 @@ export function MetronomeDialog(props: {
                   if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
                   if (e.key === 'Escape') setBpmDraft(null);
                 }}
-                aria-label="每分鐘幾拍"
+                aria-label={tr("每分鐘幾拍")}
               />
             </label>
-            <button onClick={() => props.onBpm(props.bpm + 4)} aria-label="快一點">
+            <button onClick={() => props.onBpm(props.bpm + 4)} aria-label={tr("快一點")}>
               +
             </button>
             <span className="setting-note">BPM</span>
           </div>
 
-          <h3>一小節幾拍</h3>
+          <h3>{tr("一小節幾拍")}</h3>
           <div className="tempo">
-            <button onClick={() => props.onBeats(props.beats - 1)} aria-label="少一拍" disabled={props.beats <= 1}>
+            <button onClick={() => props.onBeats(props.beats - 1)} aria-label={tr("少一拍")} disabled={props.beats <= 1}>
               −
             </button>
             <label>
@@ -97,21 +99,21 @@ export function MetronomeDialog(props: {
                 max={12}
                 value={props.beats}
                 onChange={(e) => props.onBeats(clampBeats(Number(e.target.value)))}
-                aria-label="一小節幾拍"
+                aria-label={tr("一小節幾拍")}
               />
             </label>
-            <button onClick={() => props.onBeats(props.beats + 1)} aria-label="多一拍" disabled={props.beats >= 12}>
+            <button onClick={() => props.onBeats(props.beats + 1)} aria-label={tr("多一拍")} disabled={props.beats >= 12}>
               +
             </button>
-            <span className="setting-note">第一拍聲音較高</span>
+            <span className="setting-note">{tr("第一拍聲音較高")}</span>
           </div>
 
           <div className="metro-actions">
             <button className="primary" onClick={props.onToggle}>
-              {props.running ? '停止' : '開始'}
+              {props.running ? tr("停止") : tr("開始")}
             </button>
             <button onClick={props.onUseScore}>
-              用這首譜（♩ = {props.scoreBpm}，{props.scoreBeats} 拍）
+              {tr("用這首譜（♩ = {bpm}，{beats} 拍）", { bpm: props.scoreBpm, beats: props.scoreBeats })}
             </button>
           </div>
         </div>
