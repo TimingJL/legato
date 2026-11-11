@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Drawer } from './Drawer';
 import { actions, scoreTitle, type Library } from '../legato/library';
 import { OMR_URL } from '../legato/omr';
+import { ImportDialog } from './ImportDialog';
 export function LibraryDrawer(props: {
   open: boolean;
   onClose: () => void;
@@ -13,8 +14,13 @@ export function LibraryDrawer(props: {
   onExport: (doc: { id: string; src: string }) => void;
   importing: boolean;
 }) {
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const { lib, setLib } = props;
+  // A file dropped anywhere is imported by the page itself, which closes the
+  // library; the import window goes with it.
+  useEffect(() => {
+    if (!props.open) setImportOpen(false);
+  }, [props.open]);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
@@ -49,11 +55,11 @@ export function LibraryDrawer(props: {
       <div className="import-row">
         <button
           className="import"
-          onClick={() => fileRef.current?.click()}
+          onClick={() => setImportOpen(true)}
           disabled={props.importing}
         >
           <span>{props.importing ? '辨識中…' : '⬆ 匯入檔案'}</span>
-          {!props.importing && <span className="import-ext">.abc .mxl .pdf .jpg</span>}
+          {!props.importing && <span className="import-ext">.legato.txt .abc .mxl .pdf .jpg</span>}
         </button>
         <button
           className={`icon${help ? ' on' : ''}`}
@@ -65,18 +71,13 @@ export function LibraryDrawer(props: {
           ⓘ
         </button>
       </div>
-      <input
-        ref={fileRef}
-        type="file"
-        hidden
-        accept=".txt,.legato,.abc,.musicxml,.mxl,.xml,text/plain,application/pdf,image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (file) {
-            props.onImport(file);
-            props.onClose();
-          }
+      <ImportDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onFile={(file) => {
+          setImportOpen(false);
+          props.onImport(file);
+          props.onClose();
         }}
       />
       <p className="drawer-note privacy-note">

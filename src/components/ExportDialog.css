@@ -1,0 +1,10 @@
+/* One fixed size whatever the format: switching formats shows or hides options,
+   and a window that grows and shrinks moves the buttons under the pointer.
+   The options scroll inside instead; the footer (the export button) stays put. */
+.modal.export-dialog {
+  height: min(900px, calc(100dvh - 32px));
+}
+.modal.export-dialog .modal-body {
+  overflow-y: auto;
+  min-height: 0;
+}

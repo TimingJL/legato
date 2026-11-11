@@ -5,11 +5,16 @@ import { toMp3 } from '../legato/audioExport';
 import { scoreTitle } from '../legato/library';
 import { SHARE_EXPIRIES, type ShareExpiry } from '../legato/shareExpiry';
 import './ShareMenu.css';
+import './ExportDialog.css';
+import { SheetPreview } from './SheetPreview';
 
-type Format = 'mp3' | 'legato' | 'musicxml' | 'midi' | 'abc';
+type Format = 'mp3' | 'pdf' | 'png' | 'jpg' | 'legato' | 'musicxml' | 'midi' | 'abc';
 
 const FORMATS: { id: Format; label: string; ext: string; type: string; desc: string }[] = [
   { id: 'mp3', label: 'MP3', ext: '.mp3', type: 'audio/mpeg', desc: '練習音檔：手機點開就能聽，可傳 LINE' },
+  { id: 'pdf', label: 'PDF', ext: '.pdf', type: 'application/pdf', desc: '列印用：A4 分好頁，每頁都是完整的一行行譜' },
+  { id: 'png', label: 'PNG', ext: '.png', type: 'image/png', desc: '圖片，一頁一張（多頁打包成 ZIP），最清晰' },
+  { id: 'jpg', label: 'JPG', ext: '.jpg', type: 'image/jpeg', desc: '圖片，一頁一張（多頁打包成 ZIP），檔案較小' },
   {
     id: 'musicxml',
     label: 'MusicXML',
@@ -64,6 +69,8 @@ export function ExportDialog(props: {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [name, setName] = useState('');
+  // PDF / pictures: the preview window, with the file it will save.
+  const [preview, setPreview] = useState<{ fileName: string; voices?: number[] } | null>(null);
 
   useEffect(() => {
     if (!open || busy) return;
@@ -74,7 +81,8 @@ export function ExportDialog(props: {
 
   const fmt = FORMATS.find((f) => f.id === format)!;
   const audio = format === 'mp3';
-  const pickVoices = audio || format === 'musicxml' || format === 'midi';
+  const sheet = format === 'pdf' || format === 'png' || format === 'jpg';
+  const pickVoices = audio || sheet || format === 'musicxml' || format === 'midi';
   const pickRange = audio || format === 'midi';
 
   const chosen = voices.map((n, i) => ({ name: n, i })).filter((v) => !excluded.has(v.name));
@@ -141,6 +149,11 @@ export function ExportDialog(props: {
       }
       return;
     }
+    if (sheet) {
+      // Pages are previewed (and adjusted) before downloading.
+      setPreview({ fileName, voices: voiceIdx });
+      return;
+    }
     try {
       const data =
         format === 'musicxml'
@@ -171,6 +184,20 @@ export function ExportDialog(props: {
 
   return (
     <div className={`modal-root ${open ? 'open' : ''}`} inert={!open}>
+      {preview && (
+        <SheetPreview
+          src={src}
+          voices={preview.voices}
+          format={format as 'pdf' | 'png' | 'jpg'}
+          fileName={preview.fileName}
+          onClose={() => setPreview(null)}
+          onDone={(m) => {
+            onMessage(m);
+            setPreview(null);
+            if (!m.startsWith('匯出失敗')) onClose();
+          }}
+        />
+      )}
       <div className="modal-backdrop" onClick={() => !busy && onClose()} />
       <div className="modal export-dialog" role="dialog" aria-modal="true" aria-label="下載與匯出">
         <header className="modal-head">
@@ -402,7 +429,7 @@ export function ExportDialog(props: {
             disabled={!!busy || (pickVoices && chosen.length === 0)}
             onClick={() => void exportNow()}
           >
-            {busy ? '匯出中…' : '⬇ 匯出'}
+            {busy ? '匯出中…' : sheet ? '預覽並下載…' : '⬇ 匯出'}
           </button>
         </footer>
       </div>
