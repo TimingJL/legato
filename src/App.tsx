@@ -48,6 +48,7 @@ import {
   scoreTitle,
   type Library,
 } from './legato/library';
+import { downloadScore } from './legato/download';
 import { Drawer } from './components/Drawer';
 import { ModuleRail } from './components/ModuleRail';
 import {
@@ -3354,19 +3355,42 @@ export default function App() {
 
         {settingsTab === 'more' && (
           <>
-          <details className="source-fold">
-            <summary>{tr("原始文字")}</summary>
-            <p className="setting-note">{tr("這是這份譜的底稿，平常不用打開。改譜直接在五線譜上點音符就好。")}</p>
-            {warnings}
-            <textarea
-              className="source-box"
-              value={src}
-              onChange={(e) => setSrc(e.target.value)}
-              spellCheck={false}
-              wrap="off"
-              aria-label={tr("原始文字")}
-            />
-          </details>
+          <div className="source-head">
+            <p className="setting-note">{tr("這是這份譜的底稿。改這裡和改五線譜是同一份資料。")}</p>
+            <div className="source-actions">
+              <button
+                type="button"
+                className="toggle"
+                onClick={() => {
+                  void navigator.clipboard.writeText(src).then(
+                    () => setToast(tr("已複製原始文字")),
+                    () => setToast(tr("瀏覽器不讓我複製，請自己選取文字。")),
+                  );
+                }}
+              >
+                {tr("複製")}
+              </button>
+              <button
+                type="button"
+                className="toggle"
+                onClick={() => {
+                  downloadScore(src);
+                  setToast(tr("已下載 Legato 檔"));
+                }}
+              >
+                {tr("下載")}
+              </button>
+            </div>
+          </div>
+          {warnings}
+          <textarea
+            className="source-box"
+            value={src}
+            onChange={(e) => setSrc(e.target.value)}
+            spellCheck={false}
+            wrap="off"
+            aria-label={tr("原始文字")}
+          />
 
           </>
         )}

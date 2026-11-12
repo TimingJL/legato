@@ -534,17 +534,20 @@ input.rename {
   line-height: 1.5;
 }
 
-.source-fold {
-  margin-top: 28px;
-  font-size: 12px;
-  color: var(--muted);
+.source-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
 }
-.source-fold summary {
-  cursor: pointer;
-  width: fit-content;
+.source-head .setting-note {
+  margin: 0;
+  flex: 1;
 }
-.source-fold .errors {
-  margin: 8px 0 0;
+.source-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
 }
 .source-box {
   display: block;
