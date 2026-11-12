@@ -49,4 +49,21 @@ export function fixWrappedFields(tune: { lines: unknown[] }, abc: string): void 
       for (const el of st.voices[0] ?? []) if (el.el_type === 'key') inForce[s] = keyOf(el);
     });
   });
+  // A break on the final bar still opens the next system. That system has the
+  // clefs and the next bar number, and no notes. Drop it.
+  dropClefOnlyTail(tune.lines as Line[]);
+}
+
+const MUSIC = new Set(['note', 'rest', 'multimeasurerest']);
+
+function musical(line: Line | undefined): boolean {
+  return !!line?.staff?.some((st) => st.voices?.some((voice) => voice.some((el) => MUSIC.has(el.el_type))));
+}
+
+function dropClefOnlyTail(lines: Line[]): void {
+  while (lines.length > 1) {
+    const last = lines[lines.length - 1];
+    if (!last?.staff || musical(last) || !lines.slice(0, -1).some(musical)) return;
+    lines.pop();
+  }
 }
