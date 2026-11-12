@@ -140,6 +140,10 @@ npm run build    # 輸出到 dist/
 
 **部署到 Vercel**：專案是一般的 Vite 靜態網站，`npx vercel --prod` 即可。`.vercelignore` 會排除 `.env` 和 `samples/`。
 
+**辨識伺服器（`omr/`）**：PDF 和照片送到這台伺服器，用 [Audiveris](https://github.com/Audiveris/audiveris) 辨識成 MusicXML，不經過 AI。辨識完會再做兩件事：修正拍子算不對的小節（`repair.mjs`，例如漏讀的休止符、譜上沒印的三連音），以及把歌詞放到對的音上（`lyrics.mjs`，從打譜軟體匯出的 PDF 直接讀文字，掃描檔才用 OCR）。自動修正過的地方會列在匯入後的譜最上面。前端用 `.env` 的 `VITE_OMR_URL` 指到這台伺服器。
+
+部署：先 commit，再執行 `omr/deploy.sh`。它會複製 `omr/` 裡所有 git 追蹤的檔案、確認伺服器沒有工作在跑、比對檔案、重新建置，再檢查容器裡每個模組都能載入。不要手動一個一個傳檔案。改了辨識結果的處理方式時，記得把 `src/legato/importer.ts` 的 `OMR_CACHE` 版本加一，讓辨識過的檔案重新跑。
+
 ## 架構
 
 | 檔案 | 用途 |
@@ -157,6 +161,7 @@ npm run build    # 輸出到 dist/
 | `src/legato/library.ts`、`share.ts` | 譜庫儲存、分享連結 |
 | `src/components/` | 工具列、聲部選單、抽屜、譜庫、外部 AI 轉換 |
 | `server/` | 照片辨識服務（Vite 外掛） |
+| `omr/` | 辨識伺服器：Audiveris、拍子修正（`repair.mjs`）、歌詞對位（`lyrics.mjs`）、部署腳本（`deploy.sh`） |
 
 渲染用 [abcjs](https://github.com/paulrosen/abcjs)，音色用 [smplr](https://github.com/danigb/smplr)（General MIDI soundfont 與 LinnDrum 鼓機取樣）。
 

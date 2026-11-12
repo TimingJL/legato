@@ -1,4 +1,5 @@
-# On the server:  cp .env.example .env  (fill it in)  then  docker compose up -d --build
+# First setup on the server:  cp .env.example .env  (fill it in)  then  docker compose up -d --build
+# Every update after that: commit, then run omr/deploy.sh from your machine.
 # The host's nginx handles HTTPS and forwards to this service (see nginx.conf.example).
 services:
   omr:
