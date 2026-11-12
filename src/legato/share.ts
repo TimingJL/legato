@@ -3,7 +3,6 @@
 // itself, in the URL hash (#z=…, deflate-compressed); those links, and plain
 // base64 #s=… ones from before, still open.
 
-import { scoreHeading } from './scoreHeading';
 import {
   DEFAULT_EXPIRY,
   expiryOf,
@@ -96,15 +95,8 @@ const EXPIRY_KEY = 'legato:share-expiry';
 
 export interface SharedLink {
   url: string;
-  /** What goes on the clipboard: the song title, then the url, so a paste shows which score it is. */
-  text: string;
   /** When the link closes (ms), or null for a link carrying the score itself (never closes). */
   expiresAt: number | null;
-}
-
-function pasted(src: string, url: string): string {
-  const title = scoreHeading(src).title;
-  return title ? `${title}\n${url}` : url;
 }
 
 /** The link lifetime chosen last time. */
@@ -157,7 +149,7 @@ async function shortUrl(src: string, expiry: ShareExpiry): Promise<SharedLink> {
   const known = await idOf(src, expiryTime(expiry));
   if (known && sharedIds().includes(known)) {
     const url = linkTo(known);
-    return { url, text: pasted(src, url), expiresAt: expiryOf(known) };
+    return { url, expiresAt: expiryOf(known) };
   }
   const res = await fetch('/api/share', {
     method: 'POST',
@@ -168,7 +160,7 @@ async function shortUrl(src: string, expiry: ShareExpiry): Promise<SharedLink> {
   if (!res.ok || !body.id) throw new Error(body.error || tr("分享服務回應 {status}", { status: res.status }));
   rememberShared(body.id);
   const url = linkTo(body.id);
-  return { url, text: pasted(src, url), expiresAt: body.expiresAt ?? expiryOf(body.id) };
+  return { url, expiresAt: body.expiresAt ?? expiryOf(body.id) };
 }
 
 /** Fetch the score behind a short link. */
@@ -204,7 +196,7 @@ export function shareUrl(src: string, expiry: ShareExpiry = savedExpiry()): Prom
     .catch(async (e) => {
       console.warn('[share] short link failed, using a link with the score in it:', e);
       const url = await hashUrl(src);
-      return { url, text: pasted(src, url), expiresAt: null };
+      return { url, expiresAt: null };
     })
     .finally(() => inFlight.delete(key));
   inFlight.set(key, p);
@@ -221,7 +213,7 @@ export async function copyShareUrl(src: string, expiry: ShareExpiry = savedExpir
   if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
     try {
       await navigator.clipboard.write([
-        new ClipboardItem({ 'text/plain': pending.then((l) => new Blob([l.text], { type: 'text/plain' })) }),
+        new ClipboardItem({ 'text/plain': pending.then((l) => new Blob([l.url], { type: 'text/plain' })) }),
       ]);
       return pending;
     } catch {
@@ -229,6 +221,6 @@ export async function copyShareUrl(src: string, expiry: ShareExpiry = savedExpir
     }
   }
   const link = await pending;
-  await navigator.clipboard.writeText(link.text);
+  await navigator.clipboard.writeText(link.url);
   return link;
 }

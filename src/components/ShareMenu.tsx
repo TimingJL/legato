@@ -67,10 +67,9 @@ export function ShareMenu(p: {
       </div>
       {p.link && (
         <div className="share-menu-link">
-          <textarea
+          <input
             readOnly
-            rows={3}
-            value={p.link.text}
+            value={p.link.url}
             aria-label={tr("分享連結")}
             // A new link: focused and selected, ready to copy by hand too.
             key={p.link.url}

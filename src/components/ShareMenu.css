@@ -42,7 +42,7 @@
   flex-direction: column;
   gap: 4px;
 }
-.share-menu-link textarea {
+.share-menu-link input {
   width: 100%;
   box-sizing: border-box;
   padding: 6px 8px;
