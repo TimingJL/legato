@@ -35,6 +35,7 @@ import {
 import { formatExpiry, type ShareExpiry } from './legato/shareExpiry';
 import { ShareMenu } from './components/ShareMenu';
 import { MoreMenu } from './components/MoreMenu';
+import { ScoreToolsMenu } from './components/ScoreToolsMenu';
 import './components/SettingsTabs.css';
 import { keyName, keyOptions, parseKey, transposeTo } from './legato/keys';
 import { DEFAULT_TRANSPOSITION, TRANSPOSITIONS } from './legato/transpositions';
@@ -2486,7 +2487,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className={playing || pausedAt !== null || metroSolo ? 'topbar has-transport' : 'topbar'}>
+      <header className="topbar">
         <button className="icon" onClick={() => setLibraryOpen(true)} aria-label={tr("開啟譜庫")} title={tr("譜庫")}>
           <MenuIcon />
         </button>
@@ -2494,24 +2495,29 @@ export default function App() {
           <span className="name">Legato</span>
         </div>
         <div className="controls">
-          <button
-            className="primary icon play"
-            onClick={() => (playing ? pause() : void play(pausedAt ?? undefined))}
-            disabled={loading || !tune}
-            aria-label={playLabel}
-            title={`${playLabel}${loading ? '' : tr("（空白鍵）")}`}
-          >
-            {loading ? <SpinnerIcon /> : playing ? <PauseIcon /> : <PlayIcon />}
-          </button>
-          {(playing || pausedAt !== null) && (
-            <button className="icon" onClick={stop} aria-label={tr("停止")} title={tr("停止（回到開頭）")}>
+          <div className="transport-slot">
+            <button
+              className="primary icon play"
+              onClick={() => (playing ? pause() : void play(pausedAt ?? undefined))}
+              disabled={loading || !tune}
+              aria-label={playLabel}
+              title={`${playLabel}${loading ? '' : tr("（空白鍵）")}`}
+            >
+              {loading ? <SpinnerIcon /> : playing ? <PauseIcon /> : <PlayIcon />}
+            </button>
+            <button
+              className="icon"
+              onClick={stop}
+              disabled={!(playing || pausedAt !== null)}
+              aria-label={tr("停止")}
+              title={tr("停止（回到開頭）")}
+            >
               <StopIcon />
             </button>
-          )}
-          {(playing || pausedAt !== null) && (
             <button
               className={follow && playing ? 'icon follow on' : 'icon follow'}
               aria-pressed={follow && playing}
+              disabled={!(playing || pausedAt !== null)}
               onClick={() => {
                 if (follow && playing) return setFollow(false);
                 scrollToPlaying(false);
@@ -2528,12 +2534,12 @@ export default function App() {
             >
               <FocusIcon />
             </button>
-          )}
-          {(playing || metroSolo) && place && (
-            <span className="place" role="status">
-              {tr("第 {measure} 小節 · 第 {beat} 拍", { measure: place.measure, beat: place.beat })}
-            </span>
-          )}
+          </div>
+          <span className="place" role="status">
+            {(playing || metroSolo) && place
+              ? tr("第 {measure} 小節 · 第 {beat} 拍", { measure: place.measure, beat: place.beat })
+              : ''}
+          </span>
           <div className="chip-group" role="group" aria-label={tr("節拍器")}>
             <button
               className={metroOpen || metroSolo ? 'on' : ''}
@@ -2713,7 +2719,7 @@ export default function App() {
               <div className="score-actions">
                 <button
                   type="button"
-                  className="toggle"
+                  className="toggle desk-only"
                   onClick={undo}
                   disabled={undoRef.current.length === 0 || hist < 0}
                   title={tr("復原上一步（⌘Z 或 Ctrl+Z）")}
@@ -2722,14 +2728,14 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  className="toggle"
+                  className="toggle desk-only"
                   onClick={redo}
                   disabled={redoRef.current.length === 0 || hist < 0}
                   title={tr("重做（⌘⇧Z、Ctrl+Shift+Z 或 Ctrl+Y）")}
                 >
                   {tr("重做")}
                 </button>
-                <button className="toggle" onClick={openPatch} disabled={importing !== null} title={tr("匯入幾頁，取代一段或插入")}>
+                <button className="toggle desk-only" onClick={openPatch} disabled={importing !== null} title={tr("匯入幾頁，取代一段或插入")}>
                   {tr("用匯入修正")}
                 </button>
                 <button
@@ -2740,9 +2746,18 @@ export default function App() {
                 >
                   {tr("點擊發聲")}
                 </button>
-                <button className="toggle edit-toggle" onClick={startEditing} title={tr("在譜上直接輸入與修改音符")}>
+                <button className="toggle edit-toggle desk-only" onClick={startEditing} title={tr("在譜上直接輸入與修改音符")}>
                   {tr("✎ 編輯")}
                 </button>
+                <ScoreToolsMenu
+                  canUndo={undoRef.current.length > 0 && hist >= 0}
+                  canRedo={redoRef.current.length > 0 && hist >= 0}
+                  importing={importing !== null}
+                  onUndo={undo}
+                  onRedo={redo}
+                  onPatch={openPatch}
+                  onEdit={startEditing}
+                />
               </div>
             )}
             {editing && (

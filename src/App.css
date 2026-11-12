@@ -20,10 +20,12 @@
   display: flex;
   align-items: baseline;
   gap: 12px;
-  min-width: 0;
   flex: 1;
+  min-width: max-content;
 }
 .name {
+  display: block;
+  white-space: nowrap;
   font-family: 'Cormorant Garamond', Georgia, serif;
   font-size: 24px;
   font-weight: 600;
@@ -140,10 +142,21 @@ button.chip.on {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
+.transport-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .place {
+  flex: 0 0 auto;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  color: var(--muted);
+}
+.place:empty {
+  display: none;
 }
 .metro-dialog {
   width: min(380px, calc(100vw - 24px));
@@ -746,6 +759,58 @@ button.add-project {
   button.icon.nav-settings {
     display: none;
   }
+  /* The measure sits out of the row, so the capsule does not shift when it appears. */
+  .controls {
+    position: relative;
+  }
+  .place {
+    position: absolute;
+    right: calc(100% + 12px);
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+  /* Same capsule as the phone, sitting in the bar instead of floating. */
+  .transport-slot {
+    flex: 0 0 auto;
+    gap: 0;
+    height: 36px;
+    min-width: max-content;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  .transport-slot button.icon {
+    width: 36px;
+    min-width: 36px;
+    flex: 0 0 36px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text);
+  }
+  .transport-slot button.play {
+    width: 40px;
+    min-width: 40px;
+    flex: 0 0 40px;
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .transport-slot button.icon:hover:not(:disabled) {
+    background: var(--hover);
+  }
+  .transport-slot button.play:hover:not(:disabled) {
+    background: var(--accent);
+  }
+  .transport-slot button.icon + button.icon,
+  .transport-slot button.follow {
+    border-left: 1px solid var(--line);
+  }
+  .transport-slot button.icon.follow.on {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
 }
 @media (max-width: 800px) {
   .app {
@@ -763,26 +828,65 @@ button.add-project {
   button.primary {
     min-width: 0;
   }
-  /* Playback adds stop, follow and the measure. The wordmark would be painted
-     on top of those buttons, so it steps aside and the measure takes its own line. */
-  .topbar.has-transport {
-    align-items: flex-start;
+  /* Phones keep the original one-row bar. Stop, follow and the measure
+     leave the bar and float over the score, so playback does not shrink it. */
+  .topbar {
+    align-items: center;
   }
-  .topbar.has-transport .brand {
-    display: none;
-  }
-  .topbar.has-transport .controls {
+  .brand {
     flex: 1;
     min-width: 0;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    row-gap: 2px;
   }
-  .topbar.has-transport .place {
-    order: 1;
-    flex: 1 0 100%;
-    text-align: center;
-    color: var(--muted);
+  .controls {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+  .transport-slot {
+    display: flex;
+    align-items: stretch;
+    position: fixed;
+    left: 12px;
+    bottom: calc(18px + var(--piano-h, 0px));
+    z-index: 6;
+    flex-wrap: nowrap;
+    height: 36px;
+    padding: 0;
+    gap: 0;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
+    overflow: hidden;
+  }
+  .transport-slot button.icon {
+    width: 36px;
+    height: auto;
+    flex: 0 0 auto;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text);
+  }
+  .transport-slot button.play {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .transport-slot button.icon:hover:not(:disabled) {
+    background: var(--hover);
+  }
+  .transport-slot button.play:hover:not(:disabled) {
+    background: var(--accent);
+  }
+  .place {
+    display: none;
+  }
+  .transport-slot button.icon + button.icon,
+  .transport-slot button.follow {
+    border-left: 1px solid var(--line);
+  }
+  .transport-slot button.icon.follow.on {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
   }
 }
 @media (max-width: 360px) {

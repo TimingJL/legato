@@ -114,6 +114,7 @@ export const en: Record<string, string> = {
   "用匯入修正": "Fix with an import",
   "在譜上直接輸入與修改音符": "Enter and edit notes on the staff",
   "✎ 編輯": "✎ Edit",
+  "工具": "Tools",
   "{p0} · 第 {measureOf} 小節{p2}": "{p0} · measure {measureOf}{p2}",
   "點一個音來修改，或按「＋」在最後面新增": "Click a note to edit it, or press + to add one at the end",
   "縮放": "Zoom",

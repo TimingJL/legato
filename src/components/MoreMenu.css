@@ -45,3 +45,6 @@
 .more-menu-list button:active {
   background: var(--hover);
 }
+.more-menu-list button:disabled {
+  opacity: 0.4;
+}
