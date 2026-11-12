@@ -614,6 +614,8 @@ export const en: Record<string, string> = {
   "譜上選取的第 {from}–{to} 小節": "Selected on the score, measures {from}–{to}",
   "刪除目前聲部「{name}」": "Delete part “{name}”",
   "把選中的音改成 Do–Si（{key}）": "Change the selected note to do–ti ({key})",
+  "把選中的音改成 C D E F G A B（照調號升降）": "Change the selected note to C D E F G A B (sharpened or flattened by the key signature)",
+  "固定唱名：1 = C、4 = F，不管什麼調": "Fixed do: 1 = C, 4 = F in every key",
   " · 新的音：按數字決定音高": " · new note: press a number for the pitch",
   " · 最後面：按數字繼續往後寫": " · at the end: press a number to keep writing",
   " · 重新排版中…": " · laying out again…",

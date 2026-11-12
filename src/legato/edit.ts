@@ -96,6 +96,8 @@ export interface Ctx {
   /** The meter as written (e.g. "6/8"): needed to tell simple from compound time. */
   meterText: string;
   unit: number;
+  /** Digits name fixed notes (1 = C … 7 = B) instead of degrees of the key. */
+  fixedDo?: boolean;
 }
 
 export function contextOf(parsed: ParseResult): Ctx {
@@ -304,9 +306,13 @@ function refStep(toks: VTok[], i: number): number | null {
   return null;
 }
 
-/** Letter step for a scale degree, in the octave nearest `target`. */
-function degreeStep(key: KeySig, degree: number, target: number): number {
-  const letter = (key.doLetter + degree - 1) % 7;
+/**
+ * Letter step for a digit, in the octave nearest `target`: a degree of the key
+ * (movable do), or with `fixedDo` a letter (1 = C … 7 = B). Either way the note
+ * then reads in the key signature, so 7 in F major is B♭.
+ */
+function degreeStep(key: KeySig, degree: number, target: number, fixedDo = false): number {
+  const letter = ((fixedDo ? 0 : key.doLetter) + degree - 1) % 7;
   return letter + 7 * Math.round((target - letter) / 7);
 }
 
@@ -352,7 +358,7 @@ export function replaceDegree(
     return tail(splice(env.src, t.abs, t.absEnd, `${t.prefix}z${len}`));
   }
   const ref = refStep(toks, i - 1) ?? t.d ?? homeStep(env.parsed, sel.voice);
-  const d = fixedStep ?? degreeStep(t.key, degree, ref);
+  const d = fixedStep ?? degreeStep(t.key, degree, ref, env.ctx.fixedDo);
   const alter = fixedStep !== undefined ? fixedAlter : t.key.alters[((d % 7) + 7) % 7];
   if (t.kind === 'note') {
     const r = setPitch(env, sel, () => ({ d, alter }));
@@ -367,7 +373,7 @@ export function replaceDegree(
 }
 
 /**
- * Type a scale degree (1–7, movable do in the score's key) or 0 for a rest,
+ * Type a digit (1–7: a degree of the key, or a fixed note with `ctx.fixedDo`) or 0 for a rest,
  * after the selected note, with the given length (whole notes).
  */
 export function insertDegree(
@@ -391,7 +397,7 @@ export function insertDegree(
   else {
     const ref = f ? refStep(f.toks, f.i) : refStep(toks, toks.length - 1);
     const key = f?.t.key ?? toks[toks.length - 1]?.key ?? ctx.key;
-    const s = spell(fixedStep ?? degreeStep(key, degree, ref ?? homeStep(parsed, voice)));
+    const s = spell(fixedStep ?? degreeStep(key, degree, ref ?? homeStep(parsed, voice), ctx.fixedDo));
     text = `${s.letter}${s.oct}${len}`;
   }
 

@@ -466,6 +466,15 @@ export default function App() {
   srcRef.current = src;
   const patchRef = useRef<PatchJob | null>(null);
   const patchInputRef = useRef<HTMLInputElement>(null);
+  // Digit keys: fixed notes (1 = C … 7 = B) or degrees of the key (簡譜 movable do).
+  const [solfege, setSolfege] = useState<'fixed' | 'movable'>(() => storedChoice('legato:solfege', ['fixed', 'movable'], 'fixed'));
+  useEffect(() => {
+    try {
+      localStorage.setItem('legato:solfege', solfege);
+    } catch {
+      /* private window: keep it for this visit */
+    }
+  }, [solfege]);
   const [patchMode, setPatchMode] = useState<'replace' | 'insert'>(() => storedChoice('legato:patchMode', ['replace', 'insert'], 'replace'));
   const [patchFrom, setPatchFrom] = useState('');
   const [patchTo, setPatchTo] = useState('');
@@ -1441,7 +1450,9 @@ export default function App() {
   const selIsNote = !!curSel && (selKind === 'note' || selKind === 'chord');
   // Drum parts have no key signature: edit them with a neutral key.
   const selDrums = !!curSel && isDrums(score.voices[curSel.voice]?.instrument);
-  const ev: E.Env = selDrums ? { ...env, ctx: { ...env.ctx, key: { alters: [0, 0, 0, 0, 0, 0, 0], doLetter: 0 } } } : env;
+  const ev: E.Env = selDrums
+    ? { ...env, ctx: { ...env.ctx, key: { alters: [0, 0, 0, 0, 0, 0, 0], doLetter: 0 } } }
+    : { ...env, ctx: { ...env.ctx, fixedDo: solfege === 'fixed' } };
 
   const edit = {
     // A digit turns the selected note into that note and moves on to the next,
@@ -2758,6 +2769,8 @@ export default function App() {
                     ? keyName(selKey.pc + score.transpose + (parsed.writtenOffsets[curSel.voice] ?? 0), selKey.minor)
                     : currentKeyName
                 }
+                fixedDo={solfege === 'fixed'}
+                onFixedDo={(on) => setSolfege(on ? 'fixed' : 'movable')}
                 voiceName={curSel && score.voices.length > 1 ? score.voices[curSel.voice]?.name : undefined}
                 keyHere={selDrums ? undefined : keyHere}
                 lyric={selIsNote && curSel ? E.lyricOf(ev, curSel) : null}

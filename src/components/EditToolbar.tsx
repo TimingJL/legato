@@ -2,7 +2,7 @@
 // compact row of icon buttons in groups, with menus for the less common
 // choices. Every button mirrors a keyboard shortcut, and on phones the row
 // doubles as the on-screen keypad.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { instrumentGroups } from '../legato/instruments';
 import { DRUMS } from '../legato/drums';
 import { t as tr } from '../i18n';
@@ -221,6 +221,13 @@ function Menu(props: {
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  // The width guessed on opening can be short (long text): pull the panel back on screen.
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!at || !el) return;
+    const over = el.getBoundingClientRect().right - (window.innerWidth - 8);
+    if (over > 0.5) setAt({ ...at, left: Math.max(8, at.left - over) });
+  }, [at]);
   useEffect(() => {
     if (!at) return;
     const onDown = (e: MouseEvent) => {
@@ -326,6 +333,9 @@ export function EditToolbar(props: {
   canUndo: boolean;
   canRedo: boolean;
   keyLabel: string;
+  /** Digits are fixed notes (1 = C … 7 = B) rather than degrees of the key. */
+  fixedDo: boolean;
+  onFixedDo: (on: boolean) => void;
   /** The selected note is in a drum part: show drums instead of scale degrees. */
   drums?: boolean;
   /** The selected note's voice, offered for deletion. */
@@ -371,7 +381,7 @@ export function EditToolbar(props: {
             </Btn>
           ))
         : DEGREES.map((sol, k) => (
-            <Btn key={sol} title={`${sol}（${k + 1}）`} onClick={() => edit.degree(k + 1)} className="tb-digit">
+            <Btn key={sol} title={props.fixedDo ? `${'CDEFGAB'[k]}（${k + 1}）` : `${sol}（${k + 1}）`} onClick={() => edit.degree(k + 1)} className="tb-digit">
               {k + 1}
             </Btn>
           ))}
@@ -599,7 +609,18 @@ export function EditToolbar(props: {
             ) : (
               <>
                 <dt>1–7</dt>
-                <dd>{tr("把選中的音改成 Do–Si（{key}）", { key: props.keyLabel })}</dd>
+                <dd>
+                  {props.fixedDo
+                    ? tr("把選中的音改成 C D E F G A B（照調號升降）")
+                    : tr("把選中的音改成 Do–Si（{key}）", { key: props.keyLabel })}
+                </dd>
+                <dt />
+                <dd>
+                  <label className="tb-keys-opt">
+                    <input type="checkbox" checked={props.fixedDo} onChange={(e) => props.onFixedDo(e.target.checked)} />{' '}
+                    {tr("固定唱名：1 = C、4 = F，不管什麼調")}
+                  </label>
+                </dd>
               </>
             )}
             <dt>0</dt>
