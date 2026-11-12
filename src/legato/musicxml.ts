@@ -659,6 +659,10 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
     throw new MusicXmlError(tr("暫不支援 score-timewise 格式的 MusicXML，請另存成一般（partwise）格式"));
   }
   if (root.localName !== 'score-partwise') throw new MusicXmlError(tr("這不是 MusicXML 樂譜檔"));
+  // A first/second ending only means something next to a repeat. Without one
+  // anywhere, an ending bracket is a misreading (a scan took a measure number
+  // or a slur for one), and keeping it would draw a bracket over nothing.
+  const endingsMean = root.querySelector('repeat') !== null;
 
   const title =
     text(child(root, 'work'), 'work-title') || text(root, 'movement-title') || fallbackTitle;
@@ -1020,7 +1024,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
             const loc = el.getAttribute('location') ?? 'right';
             const dir = child(el, 'repeat')?.getAttribute('direction');
             const style = text(el, 'bar-style');
-            const ending = child(el, 'ending');
+            const ending = endingsMean ? child(el, 'ending') : null;
             if (child(el, 'segno')) addMark('1', '!segno!');
             if (child(el, 'coda')) addMark('1', '!coda!');
             if (loc === 'left') {
@@ -1121,11 +1125,14 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
 
         const keyMap = keyAlters(fifths);
         const state = new Map<string, number>();
+        // MusicXML gives the sounding pitch; under treble-8 the Legato text is
+        // what the staff shows (abcjs plays it an octave lower), so lift it back.
+        const written = out.clef === 'treble-8' ? 1 : 0;
         const spell = (p: Pitch) => {
           const id = `${p.letter}:${p.octave}`;
           const expected = state.get(id) ?? keyMap.get(LETTERS[p.letter]) ?? 0;
           state.set(id, p.alter);
-          return (p.print || p.alter !== expected ? accidentalMark(p.alter) : '') + abcPitch(p);
+          return (p.print || p.alter !== expected ? accidentalMark(p.alter) : '') + abcPitch({ ...p, octave: p.octave + written });
         };
         const graceText = (graces: GraceNote[]) => {
           if (!graces.length) return '';
@@ -1227,7 +1234,16 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
     if (last >= 0 && /(^|[^:|\]])\|$/.test(v.measures[last])) v.measures[last] = v.measures[last].replace(/\|$/, '|]');
     for (let i = 0; i < v.measures.length; i += MEASURES_PER_LINE) {
       // An ending ("[1") sits right on the bar line before it: "|[1", not "| [1".
-      out.push(v.measures.slice(i, i + MEASURES_PER_LINE).join(' ').replace(/\s+/g, ' ').replace(/([|:\]]) \[(\d)/g, '$1[$2').trim());
+      let line = v.measures.slice(i, i + MEASURES_PER_LINE).join(' ').replace(/\s+/g, ' ').replace(/([|:\]]) \[(\d)/g, '$1[$2').trim();
+      // An ending that opens a line goes on the bar line that closed the last one:
+      // at the start of a line abcjs takes it for an extra, empty measure.
+      const opening = line.match(/^\[(\d)\s*/);
+      const prevMusic = out.length - 1 - [...out].reverse().findIndex((l) => !l.startsWith('>'));
+      if (opening && i > 0 && /[|:\]]$/.test(out[prevMusic] ?? '')) {
+        out[prevMusic] += `[${opening[1]}`;
+        line = line.slice(opening[0].length);
+      }
+      out.push(line);
       if (v.hasLyrics) {
         const chunk = v.lyrics.slice(i, i + MEASURES_PER_LINE);
         const verseCount = Math.max(0, ...chunk.map((verses) => verses.length));

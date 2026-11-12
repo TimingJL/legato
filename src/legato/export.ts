@@ -286,6 +286,10 @@ function partXml(tune: TuneObject, staffIndex: number, drums: boolean, first: { 
   };
 
   for (const staff of staves) {
+    // abcjs places notes as written; MusicXML wants the sounding pitch, which an
+    // octave clef (treble-8 for tenors) moves by an octave.
+    const clefType = staff.clef?.type ?? '';
+    const sounding = clefType.endsWith('-8') ? -1 : clefType.endsWith('+8') ? 1 : 0;
     for (const el of staff.voices?.[0] ?? []) {
       if (el.el_type === 'bar') {
         const type = String(el.type);
@@ -339,7 +343,7 @@ function partXml(tune: TuneObject, staffIndex: number, drums: boolean, first: { 
         const lyrics = (el.lyric as Lyric[] | undefined) ?? [];
         pitches.forEach((p, k) => {
           const letter = 'CDEFGAB'[((p.pitch % 7) + 7) % 7];
-          const octave = 4 + Math.floor(p.pitch / 7);
+          const octave = 4 + Math.floor(p.pitch / 7) + (drums ? 0 : sounding);
           let alter: number;
           if (p.accidental !== undefined && p.accidental in ACCIDENTAL_ALTER) {
             alter = ACCIDENTAL_ALTER[p.accidental];
