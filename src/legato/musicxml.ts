@@ -1135,7 +1135,9 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
           return `{${graces[0].slash ? '/' : ''}${body}}`;
         };
         const tokens: string[] = [];
-        const verseCount = Math.max(0, ...list.map((e) => e.lyricVerses.length));
+        // At least one column, so a measure with no words still takes its notes' slots
+        // (a note tied in from the last measure would otherwise pull the next words onto it).
+        const verseCount = Math.max(1, ...list.map((e) => e.lyricVerses.length));
         const columns: string[][] = Array.from({ length: verseCount }, () => []);
         const held = lastTied.get(k) ?? [];
         for (const e of list) {
@@ -1230,7 +1232,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
         const chunk = v.lyrics.slice(i, i + MEASURES_PER_LINE);
         const verseCount = Math.max(0, ...chunk.map((verses) => verses.length));
         for (let vno = 0; vno < verseCount; vno++) {
-          const syl = chunk.flatMap((verses) => verses[vno] ?? []);
+          const syl = chunk.flatMap((verses) => verses[vno] ?? (verses[0] ?? []).map(() => '*'));
           // Drop trailing placeholders; keep the line only if it has words.
           while (syl.length && (syl[syl.length - 1] === '*' || syl[syl.length - 1] === '_')) syl.pop();
           if (syl.some((s) => s !== '*' && s !== '_')) out.push(`> ${syl.join(' ')}`);

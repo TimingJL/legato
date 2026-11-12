@@ -79,9 +79,10 @@ export function isScoreImage(file: File): boolean {
 /** Where an image is recognized: the Audiveris server, or the AI recognizer. */
 export type Route = 'omr' | 'ai';
 
-// Older results were saved before lyrics were kept. A new prefix makes the next
-// import of the same file ask the server again instead of replaying that copy.
-const OMR_CACHE = 'omr:2:';
+// Older results were saved before the server read lyrics line by line (and from
+// the PDF's own text). A new prefix makes the next import of the same file ask
+// the server again instead of replaying that copy.
+const OMR_CACHE = 'omr:3:';
 
 /** Turn Audiveris' MusicXML into a score, and remember it for this file. */
 async function fromRecognized(mxl: File, name: string, hash: string): Promise<ImportOutcome> {

@@ -6,17 +6,20 @@
 
 const CJK = /[\u1100-\u11ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/u;
 
-export function hasLyrics(xml) {
-  return /<lyric[\s>][^>]*>[\s\S]*?<text>\s*[^<\s][^<]*<\/text>/.test(xml);
-}
-
-/** @param {string} xml @param {{ width: number, height: number, words: { text: string, x: number, y: number, w: number, h: number, conf?: number }[] }[]} pages */
+/**
+ * Each lyric line read from the page goes to one row (one voice in one system),
+ * matched line by line, so an extra line (a title, a second verse) or a missing
+ * one (a voice singing "Woo") costs only that line, not the whole page.
+ * A row whose lyrics recognition already read keeps them, unless the words
+ * came from the PDF's own text, which is exact.
+ * @param {string} xml
+ * @param {{ width: number, height: number, exact?: boolean, words: { text: string, x: number, y: number, w: number, h: number, conf?: number }[] }[]} pages
+ */
 export function attachLyrics(xml, pages) {
-  if (hasLyrics(xml)) return xml;
   const found = collectNotes(xml);
   if (!found) return xml;
 
-  /** @type {{ at: number, xml: string }[]} */
+  /** @type {{ at: number, end?: number, xml: string }[]} */
   const edits = [];
   for (let p = 0; p < pages.length; p++) {
     const page = pages[p];
@@ -25,29 +28,124 @@ export function attachLyrics(xml, pages) {
       ...new Set(found.notes.filter((n) => n.page === p).map((n) => n.system)),
     ].sort((a, b) => a - b);
     const lines = lyricLines(page);
-    if (!systems.length || lines.length !== systems.length * found.parts) continue;
+    if (!systems.length || !lines.length) continue;
     const fallback = found.pageWidth > 0 && page.width > 0 ? page.width / found.pageWidth : 0;
-    systems.forEach((system, si) => {
-      const rows = [];
+
+    /** @type {{ system: number, notes: typeof found.notes, syllables: { text: string, x: number }[] | null }[]} */
+    const rows = [];
+    for (const system of systems) {
       for (let part = 0; part < found.parts; part++) {
-        const line = lines[si * found.parts + part];
         const notes = found.notes
           .filter((n) => n.page === p && n.system === system && n.part === part)
           .sort((a, b) => a.at - b.at);
-        rows.push({ notes, syllables: line.syllables });
+        rows.push({ system, notes, syllables: null });
       }
+    }
+    const matched = matchLines(rows, lines, fallback);
+    matched.forEach((line, r) => {
+      if (line) rows[r].syllables = line.syllables;
+    });
+
+    // The PDF's own text is the whole truth: a voice with no line there sings
+    // no words (or a vowel), so whatever recognition read under it goes.
+    if (page.exact) {
+      for (const row of rows) {
+        if (row.syllables) continue;
+        for (const note of row.notes) edits.push(...note.lyrics.map((l) => ({ at: l.at, end: l.end, xml: '' })));
+      }
+    }
+
+    for (const system of systems) {
+      const inSystem = rows.filter((row) => row.system === system && row.syllables);
+      if (!inSystem.length) continue;
       // The page's tenths are not the image's pixels. One scale and one
       // shift line the characters up with the notes; take them from the
       // voice whose reading is the fullest.
-      const fit = fitSystem(rows) ?? (fallback > 0 ? { scale: fallback, offset: 0 } : null);
-      for (const row of rows) edits.push(...placeSyllables(row.notes, row.syllables, fit));
-    });
+      const fit = fitSystem(inSystem) ?? (fallback > 0 ? { scale: fallback, offset: 0 } : null);
+      for (const row of inSystem) {
+        const read = row.notes.filter((n) => n.lyrics.length).length;
+        if (!page.exact && read * 2 >= row.notes.length) continue;
+        const placed = placeSyllables(row.notes, row.syllables, fit);
+        if (!placed.length) continue;
+        for (const note of row.notes) edits.push(...note.lyrics.map((l) => ({ at: l.at, end: l.end, xml: '' })));
+        edits.push(...placed);
+      }
+    }
   }
   if (!edits.length) return xml;
   edits.sort((a, b) => b.at - a.at);
   let out = xml;
-  for (const edit of edits) out = out.slice(0, edit.at) + edit.xml + out.slice(edit.at);
+  for (const edit of edits) out = out.slice(0, edit.at) + edit.xml + out.slice(edit.end ?? edit.at);
   return out;
+}
+
+/**
+ * Pair lyric lines (top to bottom) with rows (system by system, voice by voice)
+ * in order, skipping lines and rows as needed. A pair costs more the further
+ * its syllable count is from the row's note count and the further the
+ * characters sit from the notes.
+ * @returns {({ syllables: { text: string, x: number }[] } | null)[]} the line for each row
+ */
+function matchLines(rows, lines, scale) {
+  const skipLine = 1;
+  const skipRow = (row) => (row.notes.length ? 1 : 0);
+  const pair = rows.map((row) => lines.map((line) => pairCost(row, line, scale)));
+  const R = rows.length;
+  const L = lines.length;
+  const cost = Array.from({ length: R + 1 }, () => Array(L + 1).fill(Infinity));
+  const step = Array.from({ length: R + 1 }, () => Array(L + 1).fill(''));
+  cost[0][0] = 0;
+  for (let r = 0; r <= R; r++) {
+    for (let l = 0; l <= L; l++) {
+      const here = cost[r][l];
+      if (!Number.isFinite(here)) continue;
+      if (r < R && here + skipRow(rows[r]) < cost[r + 1][l]) {
+        cost[r + 1][l] = here + skipRow(rows[r]);
+        step[r + 1][l] = 'row';
+      }
+      if (l < L && here + skipLine < cost[r][l + 1]) {
+        cost[r][l + 1] = here + skipLine;
+        step[r][l + 1] = 'line';
+      }
+      if (r < R && l < L && here + pair[r][l] < cost[r + 1][l + 1]) {
+        cost[r + 1][l + 1] = here + pair[r][l];
+        step[r + 1][l + 1] = 'pair';
+      }
+    }
+  }
+  const out = Array(R).fill(null);
+  for (let r = R, l = L; r > 0 || l > 0; ) {
+    const s = step[r][l];
+    if (s === 'pair') out[--r] = lines[--l];
+    else if (s === 'row') r--;
+    else l--;
+  }
+  return out;
+}
+
+function pairCost(row, line, scale) {
+  const notes = row.notes.length;
+  const syl = line.syllables.length;
+  // Two characters on one note is rare; many more characters than notes is another line.
+  if (!notes || syl > notes * 1.2 + 1) return Infinity;
+  const count = Math.abs(notes - syl) / notes;
+  if (!(scale > 0)) return count;
+  // Where the characters land on the notes, in staff spaces (10 tenths),
+  // allowing a small shift between the page and the image.
+  const noteX = notePositions(row.notes).map((n) => n.pos);
+  const sylX = line.syllables.map((s) => s.x / scale);
+  let best = Infinity;
+  for (let shift = -40; shift <= 40; shift += 4) {
+    let sum = 0;
+    for (const x of sylX) {
+      let d = Infinity;
+      for (const n of noteX) d = Math.min(d, Math.abs(n - x - shift));
+      sum += Math.min(d, 40);
+    }
+    best = Math.min(best, sum / syl / 10);
+  }
+  // Capped, so a rough scale never stops a line whose count fits from being used.
+  return count + Math.min(best, 0.8);
 }
 
 /**
@@ -108,7 +206,7 @@ function fitLine(noteX, sylX) {
  * Skipping a note (the previous character is held) costs less than putting
  * two characters on the same note, and both cost more than a clean one-to-one.
  */
-function assignSyllables(noteX, sylX) {
+function assignSyllables(noteX, sylX, extra) {
   const noteCount = noteX.length;
   const sylCount = sylX.length;
   const stack = 14;
@@ -116,10 +214,10 @@ function assignSyllables(noteX, sylX) {
   const distant = 1e12;
   const cost = Array.from({ length: sylCount }, () => Array(noteCount).fill(distant));
   const prev = Array.from({ length: sylCount }, () => Array(noteCount).fill(-1));
-  for (let note = 0; note < noteCount; note++) cost[0][note] = Math.abs(noteX[note] - sylX[0]);
+  for (let note = 0; note < noteCount; note++) cost[0][note] = Math.abs(noteX[note] - sylX[0]) + extra[note];
   for (let syl = 1; syl < sylCount; syl++) {
     for (let note = 0; note < noteCount; note++) {
-      const dist = Math.abs(noteX[note] - sylX[syl]);
+      const dist = Math.abs(noteX[note] - sylX[syl]) + extra[note];
       for (let from = 0; from <= note; from++) {
         const penalty = from === note ? stack : (note - from - 1) * held;
         const next = cost[syl - 1][from] + dist + penalty;
@@ -143,7 +241,7 @@ function placeSyllables(notes, syllables, fit) {
   const placed = notePositions(notes);
   const noteX = placed.map((n) => n.pos);
   const sylX = syllables.map((s) => s.x / fit.scale + fit.offset);
-  const at = assignSyllables(noteX, sylX);
+  const at = assignSyllables(noteX, sylX, placed.map((n) => (n.tied ? 6 : 0)));
   const buckets = placed.map(() => []);
   syllables.forEach((s, i) => buckets[at[i]].push(s.text));
   const first = buckets.findIndex((b) => b.length);
@@ -209,7 +307,7 @@ function lyricWord(word) {
   // A single very wide glyph is a staff line or bar number misread as 一.
   if (cjk === 1 && word.h > 0 && word.w > word.h * 3.2) return false;
   if (cjk) return conf >= 20;
-  return conf >= 75 && /[\p{L}]{3,}/u.test(word.text) && !/copyright|vs\.?$/i.test(word.text);
+  return conf >= 75 && /(?:(?![œŒæÆ])\p{L}){3,}/u.test(word.text) && !/copyright|vs\.?$/i.test(word.text);
 }
 
 function lyricLines(page) {
@@ -231,11 +329,14 @@ function lyricLines(page) {
       const syllables = [];
       for (const word of [...line.words].sort((a, b) => a.x - b.x)) syllables.push(...splitSyllables(word));
       const cjk = syllables.filter((s) => CJK.test(s.text));
-      return { y: line.y, syllables: cjk.length >= 2 ? cjk : syllables };
+      const hs = line.words.map((w) => w.h).sort((a, b) => a - b);
+      return { y: line.y, h: hs[hs.length >> 1] || 0, syllables: cjk.length >= 2 ? cjk : syllables };
     })
     .filter((line) => {
       const cjk = line.syllables.filter((s) => CJK.test(s.text)).length;
       if (line.y < page.height * 0.06 || line.y > page.height * 0.9) return false;
+      // A title is set much larger than the lyrics.
+      if (line.h > medH * 1.5) return false;
       if (cjk >= 2) return line.syllables.filter((s) => s.text === '一').length * 2 < cjk;
       return line.syllables.length >= 3;
     });
@@ -249,7 +350,7 @@ function collectNotes(xml) {
   const parts = [...xml.matchAll(/<part\s[^>]*>[\s\S]*?<\/part>/g)];
   if (!parts.length) return null;
   const keyboard = parts.map((part) => /<staff>\s*[2-9]/.test(part[0]));
-  /** @type {{ part: number, page: number, system: number, x: number, at: number }[]} */
+  /** @type {{ part: number, page: number, system: number, x: number, at: number, tied: boolean, lyrics: { at: number, end: number }[] }[]} */
   const notes = [];
   let singing = 0;
   for (let part = 0; part < parts.length; part++) {
@@ -279,15 +380,44 @@ function collectNotes(xml) {
         const block = note[0];
         if (/<rest[\s/>]/.test(block) || /<grace[\s/>]/.test(block) || /<chord[\s/>]/.test(block)) continue;
         if (!/<pitch>/.test(block)) continue;
-        if (/<tie\b[^>]*type=["']stop["']/.test(block) && !/<tie\b[^>]*type=["']start["']/.test(block)) continue;
+        // The second half of a tie rarely takes a word, but recognition reads
+        // some slurs as ties, so it stays a candidate at a small cost.
+        const tied = /<tie\b[^>]*type=["']stop["']/.test(block) && !/<tie\b[^>]*type=["']start["']/.test(block);
         const dx = Number(block.match(/default-x=["']([\d.]+)["']/)?.[1]);
         const x = Number.isFinite(dx) ? cursor + dx : notes.length;
-        const at = measureAt + (note.index ?? 0) + block.length - '</note>'.length;
-        notes.push({ part: singingPart, page, system, x, at });
+        const start = measureAt + (note.index ?? 0);
+        const at = start + block.length - '</note>'.length;
+        const lyrics = [...block.matchAll(/<lyric\b[^>]*\/>|<lyric\b[\s\S]*?<\/lyric>/g)].map((l) => ({
+          at: start + (l.index ?? 0),
+          end: start + (l.index ?? 0) + l[0].length,
+        }));
+        notes.push({ part: singingPart, page, system, x, at, tied, lyrics });
       }
       cursor += width;
     }
   }
   const pageWidth = Number(xml.match(/<page-width>([\d.]+)<\/page-width>/)?.[1]) || 0;
   return notes.length ? { parts: singing, notes, pageWidth } : null;
+}
+
+/** Pages of `pdftotext -bbox` output: words with their boxes in PDF points. */
+export function parseBbox(html) {
+  const decode = (s) =>
+    s.replace(/&(amp|lt|gt|quot|apos|#\d+);/g, (_, e) =>
+      e[0] === '#' ? String.fromCodePoint(Number(e.slice(1))) : { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[e],
+    );
+  const pages = [];
+  for (const page of html.matchAll(/<page\b[^>]*width="([\d.]+)"[^>]*height="([\d.]+)"[^>]*>([\s\S]*?)<\/page>/g)) {
+    const words = [];
+    for (const w of page[3].matchAll(
+      /<word\b[^>]*xMin="([\d.]+)"[^>]*yMin="([\d.]+)"[^>]*xMax="([\d.]+)"[^>]*yMax="([\d.]+)"[^>]*>([\s\S]*?)<\/word>/g,
+    )) {
+      const text = decode(w[5]).trim();
+      if (!text) continue;
+      const [x0, y0, x1, y1] = [w[1], w[2], w[3], w[4]].map(Number);
+      words.push({ text, x: x0, y: y0, w: x1 - x0, h: y1 - y0, exact: true });
+    }
+    pages.push({ width: Number(page[1]), height: Number(page[2]), exact: true, words });
+  }
+  return pages;
 }

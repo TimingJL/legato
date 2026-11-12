@@ -16,7 +16,7 @@ import { createReadStream } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { attachLyrics } from './lyrics.mjs';
+import { attachLyrics, parseBbox } from './lyrics.mjs';
 
 const env = (name, fallback) => process.env[name] ?? fallback;
 const PORT = Number(env('PORT', 8080));
@@ -253,16 +253,22 @@ async function fillLyrics(job, mxlPath, dir) {
     const root = container.match(/full-path="([^"]+)"/)?.[1] ?? 'score.xml';
     const xmlPath = join(unpacked, root);
     const xml = await readFile(xmlPath, 'utf8');
-    const images = await pageImages(job, dir);
-    if (!images.length) return;
-    const pages = [];
-    for (let i = 0; i < images.length; i++) {
-      const image = images[i];
-      const size = imageSize(await readFile(image));
-      if (!size) return log('lyrics', job.id, 'ocr', 'no image size');
-      const words = await lyricWords(image, dir, i);
-      if (!words) return;
-      pages.push({ ...size, words });
+    // A PDF exported from notation software carries its lyrics as text with exact
+    // positions; read that and skip OCR. Scans have no text layer and go to OCR.
+    let pages = job.kind === 'pdf' ? await pdfTextPages(job.input, dir) : null;
+    if (pages) log('lyrics', job.id, 'text layer');
+    else {
+      const images = await pageImages(job, dir);
+      if (!images.length) return;
+      pages = [];
+      for (let i = 0; i < images.length; i++) {
+        const image = images[i];
+        const size = imageSize(await readFile(image));
+        if (!size) return log('lyrics', job.id, 'ocr', 'no image size');
+        const words = await lyricWords(image, dir, i);
+        if (!words) return;
+        pages.push({ ...size, words });
+      }
     }
     const next = attachLyrics(xml, pages);
     if (next === xml) return log('lyrics', job.id, 'no match');
@@ -306,6 +312,21 @@ async function lyricWords(image, dir, index) {
     }
   }
   return best ?? [];
+}
+
+/**
+ * Words and their boxes from the PDF's own text, one entry per page, in PDF
+ * points. Null when the PDF has no usable text (a scan).
+ */
+async function pdfTextPages(pdf, dir) {
+  const out = join(dir, 'text.html');
+  const run = await exec('pdftotext', ['-bbox', pdf, out], 60_000);
+  if (run.code !== 0) return null;
+  const pages = parseBbox(await readFile(out, 'utf8'));
+  const letters = pages
+    .flatMap((p) => p.words)
+    .reduce((n, w) => n + [...w.text].filter((ch) => /[㐀-鿿가-힯A-Za-z]/u.test(ch)).length, 0);
+  return letters >= 20 ? pages : null;
 }
 
 async function pageImages(job, dir) {
