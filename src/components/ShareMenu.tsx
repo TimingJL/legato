@@ -60,7 +60,7 @@ export function ShareMenu(p: {
               className={p.expiry === x.id ? 'on' : ''}
               onClick={() => p.onExpiry(x.id)}
             >
-              {x.label}
+              {tr(x.label)}
             </button>
           ))}
         </div>
