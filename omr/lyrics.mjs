@@ -209,13 +209,15 @@ function fitLine(noteX, sylX) {
 
 /**
  * Place syllables in order. One staff space is 10 tenths.
- * Skipping a note (the previous character is held) costs less than putting
- * two characters on the same note, and both cost more than a clean one-to-one.
+ * Skipping a note (the previous character is held) costs a little; two
+ * characters on one note is not allowed unless there are more characters than notes.
  */
 function assignSyllables(noteX, sylX, extra) {
   const noteCount = noteX.length;
   const sylCount = sylX.length;
-  const stack = 14;
+  // One character per note: a note sung to two characters is rare enough to
+  // leave to the user. Stack only when there are more characters than notes.
+  const stack = sylCount <= noteCount ? Infinity : 14;
   const held = 8;
   const distant = 1e12;
   const cost = Array.from({ length: sylCount }, () => Array(noteCount).fill(distant));
