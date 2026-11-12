@@ -2486,7 +2486,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="topbar">
+      <header className={playing || pausedAt !== null || metroSolo ? 'topbar has-transport' : 'topbar'}>
         <button className="icon" onClick={() => setLibraryOpen(true)} aria-label={tr("開啟譜庫")} title={tr("譜庫")}>
           <MenuIcon />
         </button>

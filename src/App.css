@@ -763,6 +763,27 @@ button.add-project {
   button.primary {
     min-width: 0;
   }
+  /* Playback adds stop, follow and the measure. The wordmark would be painted
+     on top of those buttons, so it steps aside and the measure takes its own line. */
+  .topbar.has-transport {
+    align-items: flex-start;
+  }
+  .topbar.has-transport .brand {
+    display: none;
+  }
+  .topbar.has-transport .controls {
+    flex: 1;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 2px;
+  }
+  .topbar.has-transport .place {
+    order: 1;
+    flex: 1 0 100%;
+    text-align: center;
+    color: var(--muted);
+  }
 }
 @media (max-width: 360px) {
   .brand .name {

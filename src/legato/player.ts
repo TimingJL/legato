@@ -110,13 +110,56 @@ export class Player {
     this.offline = !!offline;
   }
 
+  /** Silent loop started inside the tap, so iOS does not suspend while samples load. */
+  private keepAlive: AudioBufferSourceNode | null = null;
+
   private context(): BaseAudioContext {
     if (!this.ctx) this.ctx = new AudioContext();
     return this.ctx;
   }
 
-  private async wake() {
+  /**
+   * Open the speakers inside the tap, before any await. iOS drops a resume()
+   * that happens later (after the samples load), and the ringer switch mutes
+   * Web Audio unless this is a playback session. The silent loop stays running
+   * through the load; a one-shot buffer would end and iOS would suspend again.
+   */
+  private prime(): BaseAudioContext {
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session) session.type = 'playback';
     const ctx = this.context();
+    if (!(ctx instanceof AudioContext)) return ctx;
+    void ctx.resume();
+    if (!this.keepAlive) {
+      const buf = ctx.createBuffer(1, Math.max(1, Math.floor(ctx.sampleRate / 20)), ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.connect(ctx.destination);
+      src.start();
+      this.keepAlive = src;
+    }
+    return ctx;
+  }
+
+  /** Stop one keepalive. A newer tap may already have replaced it. */
+  private hush(node: AudioBufferSourceNode | null) {
+    if (!node) return;
+    try {
+      node.stop();
+    } catch {
+      /* already stopped */
+    }
+    try {
+      node.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    if (this.keepAlive === node) this.keepAlive = null;
+  }
+
+  private async wake() {
+    const ctx = this.prime();
     if (ctx instanceof AudioContext && ctx.state === 'suspended') await ctx.resume();
     return ctx;
   }
@@ -206,6 +249,7 @@ export class Player {
     const remaining = (endWhole - this.offsetWhole) * this.secPerWhole;
     this.endTimer = window.setTimeout(() => {
       this.playing = false;
+      this.hush(this.keepAlive);
       opts.onEnd();
     }, (LEAD_IN + remaining) * 1000 + 50);
     return true;
@@ -237,6 +281,10 @@ export class Player {
     );
     const endWhole = Math.min(opts.toWhole ?? Infinity, audio.totalDuration);
     if (!current()) return { endWhole };
+    // Samples load after the tap. Resume again so notes are scheduled on a clock
+    // that is actually running (a suspended clock never reaches them).
+    const live = this.context();
+    if (live instanceof AudioContext && live.state !== 'running') await live.resume();
     this.setMix(opts.mix);
 
     this.secPerWhole = 240 / opts.tempo;
@@ -288,6 +336,8 @@ export class Player {
     const font = await this.font(voice, instrument);
     if (font instanceof DrumMachine) font.start({ note: sampleForGm(midi), velocity: 90, time: ctx.currentTime });
     else font.start({ note: midi, velocity: 90, time: ctx.currentTime, duration: 0.45 });
+    const held = this.keepAlive;
+    window.setTimeout(() => this.hush(held), 600);
   }
 
   /** Current playback position in whole notes. */
@@ -323,6 +373,7 @@ export class Player {
     for (const f of this.active) f.stop({});
     this.active = [];
     this.playing = false;
+    this.hush(this.keepAlive);
   }
 }
 
