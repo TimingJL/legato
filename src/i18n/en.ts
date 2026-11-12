@@ -548,6 +548,7 @@ export const en: Record<string, string> = {
   "這不是 MusicXML 樂譜檔": "This isn’t a MusicXML score",
   "檔案裡沒有任何聲部": "The file has no parts",
   "// 從 MusicXML 匯入": "// Imported from MusicXML",
+  "// 自動修正：第 {measure} 小節 {names}：{what}": "// Auto-fixed: measure {measure}, {names}: {what}",
   "辨識服務錯誤（{status}）": "Recognition service error ({status})",
   "不到 1 分鐘": "under a minute",
   " {round} 分鐘": " {round} min",

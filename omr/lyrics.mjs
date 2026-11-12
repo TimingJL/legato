@@ -6,6 +6,10 @@
 
 const CJK = /[\u1100-\u11ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/u;
 
+/** A sung vowel held across many notes ("Woo", "Ooh", "Aah", "Hmm"): one syllable is a whole line. */
+const VOWEL = /^(?:w?o{2,}h?|o+h|a+h|hm+|m{2,})$/i;
+const isVowel = (text) => VOWEL.test(text.replace(/[^\p{L}]/gu, ''));
+
 /**
  * Each lyric line read from the page goes to one row (one voice in one system),
  * matched line by line, so an extra line (a title, a second verse) or a missing
@@ -128,7 +132,9 @@ function pairCost(row, line, scale) {
   const syl = line.syllables.length;
   // Two characters on one note is rare; many more characters than notes is another line.
   if (!notes || syl > notes * 1.2 + 1) return Infinity;
-  const count = Math.abs(notes - syl) / notes;
+  // A held vowel covers the whole row with one or two syllables; that is not a mismatch.
+  const held = line.syllables.every((x) => isVowel(x.text));
+  const count = held ? 0.3 : Math.abs(notes - syl) / notes;
   if (!(scale > 0)) return count;
   // Where the characters land on the notes, in staff spaces (10 tenths),
   // allowing a small shift between the page and the image.
@@ -307,6 +313,7 @@ function lyricWord(word) {
   // A single very wide glyph is a staff line or bar number misread as 一.
   if (cjk === 1 && word.h > 0 && word.w > word.h * 3.2) return false;
   if (cjk) return conf >= 20;
+  if (isVowel(word.text)) return conf >= 75;
   return conf >= 75 && /(?:(?![œŒæÆ])\p{L}){3,}/u.test(word.text) && !/copyright|vs\.?$/i.test(word.text);
 }
 
@@ -330,7 +337,9 @@ function lyricLines(page) {
       for (const word of [...line.words].sort((a, b) => a.x - b.x)) syllables.push(...splitSyllables(word));
       const cjk = syllables.filter((s) => CJK.test(s.text));
       const hs = line.words.map((w) => w.h).sort((a, b) => a - b);
-      return { y: line.y, h: hs[hs.length >> 1] || 0, syllables: cjk.length >= 2 ? cjk : syllables };
+      // In a Chinese line, keep the characters and any held vowel ("Woo") sung in it.
+      const kept = syllables.filter((x) => CJK.test(x.text) || isVowel(x.text));
+      return { y: line.y, h: hs[hs.length >> 1] || 0, syllables: cjk.length >= 2 ? kept : syllables };
     })
     .filter((line) => {
       const cjk = line.syllables.filter((s) => CJK.test(s.text)).length;
@@ -338,6 +347,7 @@ function lyricLines(page) {
       // A title is set much larger than the lyrics.
       if (line.h > medH * 1.5) return false;
       if (cjk >= 2) return line.syllables.filter((s) => s.text === '一').length * 2 < cjk;
+      if (line.syllables.length && line.syllables.every((x) => isVowel(x.text))) return true;
       return line.syllables.length >= 3;
     });
 }

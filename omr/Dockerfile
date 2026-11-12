@@ -36,7 +36,7 @@ RUN mkdir -p /home/omr/.config/AudiverisLtd/audiveris \
  && chown -R omr:omr /home/omr
 
 WORKDIR /app
-COPY server.mjs lyrics.mjs ./
+COPY server.mjs lyrics.mjs repair.mjs ./
 USER omr
 ENV AUDIVERIS=/opt/audiveris/bin/Audiveris OCR_LANGS=eng+chi_tra+chi_sim+kor
 EXPOSE 8080

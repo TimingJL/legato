@@ -17,6 +17,7 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/p
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { attachLyrics, parseBbox } from './lyrics.mjs';
+import { recordFixes, repairRhythm } from './repair.mjs';
 
 const env = (name, fallback) => process.env[name] ?? fallback;
 const PORT = Number(env('PORT', 8080));
@@ -221,7 +222,7 @@ async function run(job) {
   const mxl = files.filter((f) => f.endsWith('.mxl')).sort()[0];
   if (mxl) {
     const result = join(out, mxl);
-    await fillLyrics(job, result, dir);
+    await refine(job, result, dir);
     job.state = 'done';
     job.result = result;
     secPerPage = 0.7 * secPerPage + 0.3 * (seconds / Math.max(1, job.pages));
@@ -242,46 +243,61 @@ async function run(job) {
  * only when its syllable count matches that staff. A mismatch leaves the file
  * as recognition produced it.
  */
-async function fillLyrics(job, mxlPath, dir) {
+/**
+ * After recognition: repair rhythms that don't add up (see repair.mjs), then,
+ * when the score has no lyrics, read the words on the page and put each
+ * line under the voice it belongs to (see lyrics.mjs).
+ */
+async function refine(job, mxlPath, dir) {
   if (job.state === 'cancelled') return;
   try {
     const unpacked = join(dir, 'mxl');
     await rm(unpacked, { recursive: true, force: true });
     const unzipped = await exec('unzip', ['-o', '-q', mxlPath, '-d', unpacked], 30_000);
-    if (unzipped.code !== 0) return log('lyrics', job.id, 'unzip', unzipped.out.slice(-200));
+    if (unzipped.code !== 0) return log('refine', job.id, 'unzip', unzipped.out.slice(-200));
     const container = await readFile(join(unpacked, 'META-INF/container.xml'), 'utf8').catch(() => '');
     const root = container.match(/full-path="([^"]+)"/)?.[1] ?? 'score.xml';
     const xmlPath = join(unpacked, root);
     const xml = await readFile(xmlPath, 'utf8');
-    // A PDF exported from notation software carries its lyrics as text with exact
-    // positions; read that and skip OCR. Scans have no text layer and go to OCR.
+    // A PDF exported from notation software carries its lyrics (and its music
+    // font) as text with exact positions; read that and skip OCR. Scans have no
+    // text layer and go to OCR.
     let pages = job.kind === 'pdf' ? await pdfTextPages(job.input, dir) : null;
-    if (pages) log('lyrics', job.id, 'text layer');
-    else {
-      const images = await pageImages(job, dir);
-      if (!images.length) return;
-      pages = [];
-      for (let i = 0; i < images.length; i++) {
-        const image = images[i];
-        const size = imageSize(await readFile(image));
-        if (!size) return log('lyrics', job.id, 'ocr', 'no image size');
-        const words = await lyricWords(image, dir, i);
-        if (!words) return;
-        pages.push({ ...size, words });
-      }
+    if (pages) log('refine', job.id, 'text layer');
+    else pages = await ocrPages(job, dir);
+
+    const repaired = repairRhythm(xml, pages);
+    if (repaired.fixes.length) log('refine', job.id, 'rhythm fixes', repaired.fixes.length);
+    let next = recordFixes(repaired.xml, repaired.fixes);
+    if (pages) {
+      const withLyrics = attachLyrics(next, pages);
+      log('refine', job.id, 'lyrics attached', withLyrics.split('<lyric ').length - next.split('<lyric ').length);
+      next = withLyrics;
     }
-    const next = attachLyrics(xml, pages);
-    if (next === xml) return log('lyrics', job.id, 'no match');
+    if (next === xml) return;
     await writeFile(xmlPath, next);
-    const packed = `${mxlPath}.lyrics.mxl`;
+    const packed = `${mxlPath}.refined.mxl`;
     const zipped = await exec('zip', ['-q', '-r', '-X', packed, '.'], 30_000, unpacked);
-    if (zipped.code !== 0) return log('lyrics', job.id, 'zip', zipped.out.slice(-200));
+    if (zipped.code !== 0) return log('refine', job.id, 'zip', zipped.out.slice(-200));
     await rename(packed, mxlPath);
-    const added = next.split('<lyric ').length - 1;
-    log('lyrics', job.id, 'attached', added);
   } catch (e) {
-    log('lyrics', job.id, 'skipped', e.message);
+    log('refine', job.id, 'skipped', e.message);
   }
+}
+
+/** Words read by OCR on each page image, or null when the pages can't be read. */
+async function ocrPages(job, dir) {
+  const images = await pageImages(job, dir);
+  if (!images.length) return null;
+  const pages = [];
+  for (let i = 0; i < images.length; i++) {
+    const size = imageSize(await readFile(images[i]));
+    if (!size) return null;
+    const words = await lyricWords(images[i], dir, i);
+    if (!words) return null;
+    pages.push({ ...size, words });
+  }
+  return pages;
 }
 
 async function lyricWords(image, dir, index) {

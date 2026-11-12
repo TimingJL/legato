@@ -1217,6 +1217,24 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
 
   nameVoices(voices);
 
+  // What the recognition server repaired (omr/repair.mjs), listed so it can be checked.
+  const partIds = parts.map((p) => p.getAttribute('id'));
+  const repaired = new Map<string, string[]>();
+  for (const field of root.querySelectorAll('identification miscellaneous-field[name="legato-fix"]')) {
+    const [pid, measure, what] = (field.textContent ?? '').split('|');
+    if (!measure || !what) continue;
+    const pi = partIds.indexOf(pid);
+    const name = (voices.find((v) => v.key.part === pi)?.name ?? pid).replace(/ (RH|LH)$/, '');
+    const k = `${measure}|${what}`;
+    const names = repaired.get(k) ?? [];
+    if (!names.includes(name)) names.push(name);
+    repaired.set(k, names);
+  }
+  for (const [k, names] of repaired) {
+    const [measure, what] = k.split('|');
+    out.push(tr("// 自動修正：第 {measure} 小節 {names}：{what}", { measure, names: names.join('、'), what }));
+  }
+
   // A part that stops early gets rests for the measures the others still have.
   for (const v of voices) {
     for (let i = v.measures.length; i < scoreLengths.length; i++) {
