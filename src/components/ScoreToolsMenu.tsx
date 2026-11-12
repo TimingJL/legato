@@ -7,10 +7,13 @@ export function ScoreToolsMenu(p: {
   canUndo: boolean;
   canRedo: boolean;
   importing: boolean;
+  canDelete: boolean;
   onUndo: () => void;
   onRedo: () => void;
   onPatch: () => void;
   onEdit: () => void;
+  onDelete: () => void;
+  onMetronome: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
@@ -59,8 +62,14 @@ export function ScoreToolsMenu(p: {
           <button role="menuitem" onClick={pick(p.onPatch)} disabled={p.importing}>
             {tr("用匯入修正")}
           </button>
+          <button role="menuitem" onClick={pick(p.onMetronome)}>
+            {tr("節拍器")}
+          </button>
           <button role="menuitem" onClick={pick(p.onEdit)}>
             {tr("✎ 編輯")}
+          </button>
+          <button role="menuitem" className="danger" onClick={pick(p.onDelete)} disabled={!p.canDelete} title={tr("刪除選取的小節（Delete）")}>
+            {tr("刪除選取的小節")}
           </button>
         </div>
       )}

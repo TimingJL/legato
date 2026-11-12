@@ -820,6 +820,19 @@ button.add-project {
     height: auto;
     min-height: 100dvh;
   }
+  /* The page scrolls, not the pane. overflow:auto would trap the score bar
+     inside a box that moves with the page, so a range selection scrolls away. */
+  .score-pane {
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+  .score-bar {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    background: var(--paper);
+    border-bottom: 1px solid var(--line);
+  }
   .topbar {
     padding: 8px 12px;
     gap: 8px;
@@ -1317,6 +1330,29 @@ button.import {
 /* ---------- Editing on the staff ---------- */
 .score-bar {
   flex-wrap: wrap;
+}
+@media (max-width: 800px) {
+  /* One row, always. A second line shifts the score. */
+  .score-bar {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding-right: 8px;
+  }
+  .score-bar .sel-label {
+    display: none;
+  }
+  .score-bar .selection-bar {
+    margin-left: 8px;
+    min-width: 0;
+  }
+  .score-bar .segmented.small button,
+  .score-bar button.toggle {
+    padding: 4px 6px;
+  }
+  .score-actions {
+    margin-left: auto;
+    flex-shrink: 0;
+  }
 }
 .edit-toggle {
   flex-shrink: 0;

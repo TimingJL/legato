@@ -96,6 +96,7 @@ export const en: Record<string, string> = {
   "🔁 循環播放": "🔁 Loop",
   "播放一次": "Play once",
   "刪除選取的小節（Delete）": "Delete the selected measures (Delete)",
+  "刪除選取的小節": "Delete the selected measures",
   "刪除": "Delete",
   "取消選取": "Clear selection",
   "取消選取（Esc）": "Clear selection (Esc)",

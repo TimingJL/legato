@@ -392,7 +392,8 @@ export default function App() {
   const [infoOpen, setInfoOpen] = useState(false);
   const closeInfo = useCallback(() => setInfoOpen(false), []);
   // While playing: keep scrolling the score to the notes being played.
-  const [follow, setFollow] = useState(false);
+  // Playback follows the lit notes unless the listener turns it off.
+  const [follow, setFollow] = useState(true);
   const followRef = useRef(false);
   followRef.current = follow;
   const [importing, setImporting] = useState<string | null>(null);
@@ -448,6 +449,9 @@ export default function App() {
   // Whether abcjs reported the current click as a click on a note (reset on
   // every press; a click that isn't clears the selection).
   const noteClicked = useRef(false);
+  // A finger tap is delivered twice (touch, then a synthetic mouseup). The second
+  // one would see the range as already chosen and clear it.
+  const touchAt = useRef(0);
   // Where the pointer went down, and whether it actually moved. abcjs measures a
   // drag in its own coordinates, which are wrong for a click on the lyric, so a
   // stationary click otherwise changes the pitch.
@@ -690,6 +694,10 @@ export default function App() {
       dragging: editing,
       // abcjs passes the mouse event as a 6th argument its typings leave out.
       clickListener: ((el: unknown, _tune: number, classes: string, _analysis: unknown, drag: unknown, ev?: MouseEvent) => {
+        if (ev?.type === 'mouseup' && performance.now() - touchAt.current < 800) {
+          noteClicked.current = true;
+          return;
+        }
         if (marqueeRef.current) {
           root.querySelectorAll('[selectable][transform]').forEach((x) => x.removeAttribute('transform'));
           root.querySelector('svg')?.classList.remove('abcjs-dragging-in-progress');
@@ -998,6 +1006,8 @@ export default function App() {
   const play = useCallback(
     async (fromWhole?: number) => {
       if (!tune) return;
+      // A fresh start (the play button, not a resume or a loop) follows again.
+      const fresh = fromWhole === undefined;
       const r = loopRef.current.rangeWhole;
       const from = fromWhole ?? r?.from ?? caretRef.current ?? 0;
       // Inside (or before) the practice range: stop at its end.
@@ -1036,6 +1046,7 @@ export default function App() {
       if (!started) return;
       setLoading(false);
       setPlaying(true);
+      if (fresh) setFollow(true);
       if (clickOnRef.current) {
         const timeline = player().timeline();
         if (timeline) {
@@ -1091,9 +1102,10 @@ export default function App() {
     [tune, heardMix, bpm, score.meter, score.transpose, sheet.offsets, starts, halt, scrollToPlaying],
   );
 
-  // Scrolling the score by hand stops following the playback.
+  // Scrolling the score by hand stops following. Looking around before play
+  // does not, so the next playback still starts by following.
   useEffect(() => {
-    if (!follow) return;
+    if (!follow || !playing) return;
     const off = () => setFollow(false);
     window.addEventListener('wheel', off, { passive: true });
     window.addEventListener('touchmove', off, { passive: true });
@@ -1101,7 +1113,7 @@ export default function App() {
       window.removeEventListener('wheel', off);
       window.removeEventListener('touchmove', off);
     };
-  }, [follow]);
+  }, [follow, playing]);
   const playRef = useRef(play);
   playRef.current = play;
 
@@ -1227,11 +1239,16 @@ export default function App() {
       emptyClickRef.current();
     };
     const onDown = () => (noteClicked.current = false);
+    const markTouch = () => {
+      touchAt.current = performance.now();
+    };
     document.addEventListener('pointerdown', onDown, true);
     document.addEventListener('click', onClick);
+    window.addEventListener('touchend', markTouch, true);
     return () => {
       document.removeEventListener('pointerdown', onDown, true);
       document.removeEventListener('click', onClick);
+      window.removeEventListener('touchend', markTouch, true);
     };
   }, []);
 
@@ -1248,7 +1265,7 @@ export default function App() {
     const root = scoreRef.current;
     const pane = root?.closest<HTMLElement>('.score-pane');
     if (!root || !pane) return;
-    let origin: { x: number; y: number; notes: boolean; pitch: boolean } | null = null;
+    let origin: { x: number; y: number; notes: boolean; pitch: boolean; touch: boolean } | null = null;
     let band: HTMLDivElement | null = null;
     let dragged = false;
     const onDown = (e: PointerEvent) => {
@@ -1265,6 +1282,7 @@ export default function App() {
         y: e.clientY,
         notes: command,
         pitch: editing && onNote && !command,
+        touch: e.pointerType === 'touch',
       };
       dragged = false;
     };
@@ -1281,7 +1299,7 @@ export default function App() {
         root.querySelectorAll('[selectable][transform]').forEach((x) => x.removeAttribute('transform'));
         root.querySelector('svg')?.classList.remove('abcjs-dragging-in-progress');
       }
-      if (!dragged && w + h < 8) return;
+      if (!dragged && w + h < (origin.touch ? 28 : 8)) return;
       dragged = true;
       marqueeRef.current = true;
       e.preventDefault();
@@ -2693,7 +2711,7 @@ export default function App() {
                     {tr("播放一次")}
                   </button>
                 </div>
-                <button className="toggle" onClick={cutMeasures} title={tr("刪除選取的小節（Delete）")}>
+                <button className="toggle desk-only" onClick={cutMeasures} title={tr("刪除選取的小節（Delete）")}>
                   {tr("刪除")}
                 </button>
                 <button className="toggle" onClick={clearSelection} aria-label={tr("取消選取")} title={tr("取消選取（Esc）")}>
@@ -2754,10 +2772,13 @@ export default function App() {
                   canUndo={undoRef.current.length > 0 && hist >= 0}
                   canRedo={redoRef.current.length > 0 && hist >= 0}
                   importing={importing !== null}
+                  canDelete={activeRange !== null}
                   onUndo={undo}
                   onRedo={redo}
                   onPatch={openPatch}
                   onEdit={startEditing}
+                  onDelete={cutMeasures}
+                  onMetronome={() => setMetroOpen(true)}
                 />
               </div>
             )}
