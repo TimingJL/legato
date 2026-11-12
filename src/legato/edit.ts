@@ -760,6 +760,44 @@ export const semitone = (env: Env, sel: Sel, dir: 1 | -1) => setPitch(env, sel, 
 export const octave = (env: Env, sel: Sel, dir: 1 | -1) =>
   setPitch(env, sel, (d, a) => ({ d: d + 7 * dir, alter: a }));
 
+/**
+ * Move every selected note up or down an octave. The box can hold notes from
+ * several voices; rests and drum hits stay put. Each note is found again by its
+ * place in the voice, so a spelling change does not land on the wrong one.
+ */
+export function shiftOctaves(env: Env, sels: Sel[], dir: 1 | -1): (Edit & { sels: Sel[] }) | null {
+  const seen = new Set<string>();
+  const marks: { voice: number; i: number }[] = [];
+  for (const sel of sels) {
+    if (isDrums(env.parsed.score.voices[sel.voice]?.instrument)) continue;
+    const f = find(env, sel);
+    if (!f || (f.t.kind !== 'note' && f.t.kind !== 'chord')) continue;
+    const key = `${sel.voice}:${f.i}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    marks.push({ voice: sel.voice, i: f.i });
+  }
+  if (!marks.length) return null;
+  const order = marks
+    .map((m) => ({ m, at: voiceTokens(env.parsed, m.voice, env.ctx)[m.i]?.abs ?? -1 }))
+    .sort((a, b) => b.at - a.at);
+  let cur = env;
+  for (const { m } of order) {
+    const t = voiceTokens(cur.parsed, m.voice, cur.ctx)[m.i];
+    if (!t || !isMusic(t)) continue;
+    const edit = octave(cur, { voice: m.voice, at: t.abs }, dir);
+    if (!edit) continue;
+    const parsed = parseLegato(edit.src);
+    cur = { src: edit.src, parsed, ctx: contextOf(parsed) };
+  }
+  const out: Sel[] = [];
+  for (const m of marks) {
+    const t = voiceTokens(cur.parsed, m.voice, cur.ctx)[m.i];
+    if (t && isMusic(t)) out.push({ voice: m.voice, at: t.abs });
+  }
+  return out.length ? { src: cur.src, sel: null, sels: out } : null;
+}
+
 /** Move the selected note or chord `k` staff steps (lines and spaces), taking the key's accidentals. */
 export function moveSteps(env: Env, sel: Sel, k: number): Edit | null {
   const f = find(env, sel);

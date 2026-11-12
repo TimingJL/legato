@@ -372,6 +372,8 @@ export default function App() {
   // Practice range in measure numbers (inclusive), and whether to loop it.
   // Practice selection in measure numbers (inclusive), like a text selection.
   const [range, setRange] = useState<{ from: number; to: number } | null>(null);
+  // Notes inside a Shift-drag box, so they can move up or down an octave together.
+  const [picked, setPicked] = useState<E.Sel[]>([]);
   // Playback start point (the "caret"), set by clicking a note.
   const [caret, setCaret] = useState<{ whole: number; measure: number; startChar: number } | null>(null);
   // Touch screens have no Shift key: the next tap extends the selection instead.
@@ -677,11 +679,22 @@ export default function App() {
       dragging: editing,
       // abcjs passes the mouse event as a 6th argument its typings leave out.
       clickListener: ((el: unknown, _tune: number, classes: string, _analysis: unknown, drag: unknown, ev?: MouseEvent) => {
+        if (marqueeRef.current) {
+          root.querySelectorAll('[selectable][transform]').forEach((x) => x.removeAttribute('transform'));
+          root.querySelector('svg')?.classList.remove('abcjs-dragging-in-progress');
+          noteClicked.current = true;
+          return;
+        }
         const abc = el as unknown as { currentTrackWholeNotes?: number | number[]; startChar?: number };
         // Only a mouse drag that really moved the pointer changes the pitch.
         // On touch screens the same gesture scrolls the page. A click on the
         // words reports a bogus distance, so it must not count as a drag either.
         let step = (drag as { step?: number } | undefined)?.step ?? 0;
+        // Command (Mac) or Ctrl (Windows) belongs to the note box, not a pitch drag.
+        if (ev instanceof MouseEvent && (ev.metaKey || ev.ctrlKey)) {
+          if (step) root.querySelectorAll('[selectable][transform]').forEach((x) => x.removeAttribute('transform'));
+          step = 0;
+        }
         const dragged = step !== 0 && ev instanceof MouseEvent && ev.type === 'mouseup' && pressRef.current?.moved;
         if (!dragged) {
           if (step) root.querySelectorAll('[selectable][transform]').forEach((x) => x.removeAttribute('transform'));
@@ -1091,6 +1104,7 @@ export default function App() {
   // select whole measures from the caret's measure to the clicked one.
   clickRef.current = ({ whole, measure, startChar, shift, dragStep }) => {
     if (marqueeRef.current) return;
+    setPicked([]);
     if (!shift && !extendNext) {
       const hit = E.abcToSrc(sheet.lineMap, startChar);
       if (hit && editing) {
@@ -1183,6 +1197,7 @@ export default function App() {
     }
     if (caret) setCaret(null);
     if (curSel) setSel(null);
+    if (picked.length) setPicked([]);
   };
   useEffect(() => {
     const onClick = (me: MouseEvent) => {
@@ -1209,13 +1224,20 @@ export default function App() {
     };
   }, []);
 
-  // Drag a box across the score to select the measures it covers.
-  // The box can start on the empty paper around the staves, not only on the notes.
+  // Drag a box across the score. A plain drag selects the measures it covers.
+  // Command (Mac) or Ctrl (Windows) selects only the notes inside the box.
+  // Shift is left alone so Shift+click can still extend a measure range.
+  // While editing, a sideways drag still selects measures. Command or Ctrl
+  // selects the notes inside the box. A vertical drag on a note changes its pitch.
+  const envRef = useRef(env);
+  envRef.current = env;
+  const lineMapRef = useRef(sheet.lineMap);
+  lineMapRef.current = sheet.lineMap;
   useEffect(() => {
     const root = scoreRef.current;
     const pane = root?.closest<HTMLElement>('.score-pane');
-    if (!root || !pane || editing) return;
-    let origin: { x: number; y: number } | null = null;
+    if (!root || !pane) return;
+    let origin: { x: number; y: number; notes: boolean; pitch: boolean } | null = null;
     let band: HTMLDivElement | null = null;
     let dragged = false;
     const onDown = (e: PointerEvent) => {
@@ -1225,13 +1247,29 @@ export default function App() {
       if (t.closest('button, a, input, select, textarea, .score-bar, .zoom, .abcjs-voice-name')) return;
       const box = pane.getBoundingClientRect();
       if (e.clientX > box.left + pane.clientWidth || e.clientY > box.top + pane.clientHeight) return;
-      origin = { x: e.clientX, y: e.clientY };
+      const command = e.metaKey || e.ctrlKey;
+      const onNote = !!t.closest('.abcjs-note, .abcjs-lyric');
+      origin = {
+        x: e.clientX,
+        y: e.clientY,
+        notes: command,
+        pitch: editing && onNote && !command,
+      };
       dragged = false;
     };
     const onMove = (e: PointerEvent) => {
       if (!origin) return;
       const w = Math.abs(e.clientX - origin.x);
       const h = Math.abs(e.clientY - origin.y);
+      // Straight up or down on a note changes its pitch. A sideways drag is a box.
+      // Wait until the drag is clearly sideways, so a small dip at the start
+      // does not give up on the box.
+      if (origin.pitch) {
+        if (!(w >= 8 && w > h)) return;
+        origin.pitch = false;
+        root.querySelectorAll('[selectable][transform]').forEach((x) => x.removeAttribute('transform'));
+        root.querySelector('svg')?.classList.remove('abcjs-dragging-in-progress');
+      }
       if (!dragged && w + h < 8) return;
       dragged = true;
       marqueeRef.current = true;
@@ -1257,22 +1295,62 @@ export default function App() {
       const y1 = Math.min(start.y, e.clientY);
       const x2 = Math.max(start.x, e.clientX);
       const y2 = Math.max(start.y, e.clientY);
-      let from = Infinity;
-      let to = -Infinity;
-      for (const el of root.querySelectorAll<SVGGraphicsElement>('[class*="abcjs-mm"]')) {
+      const hits = (el: SVGGraphicsElement) => {
         const b = el.getBoundingClientRect();
-        if (!b.width && !b.height) continue;
-        if (b.right < x1 || b.left > x2 || b.bottom < y1 || b.top > y2) continue;
-        const m = el.getAttribute('class')?.match(/(?:^|\s)abcjs-mm(\d+)/);
-        if (!m) continue;
-        const n = Number(m[1]) + 1;
-        from = Math.min(from, n);
-        to = Math.max(to, n);
-      }
-      if (from <= to) {
-        setRange({ from, to });
-        setCaret(null);
-        setExtendNext(false);
+        if (!b.width && !b.height) return false;
+        return !(b.right < x1 || b.left > x2 || b.bottom < y1 || b.top > y2);
+      };
+      if (start.notes) {
+        root.querySelectorAll('[selectable][transform]').forEach((x) => x.removeAttribute('transform'));
+        root.querySelector('svg')?.classList.remove('abcjs-dragging-in-progress');
+        const list = (tuneRef.current as unknown as {
+          getSelectableArray?: () => { svgEl: Element; absEl?: { abcelem?: { startChar?: number } } }[];
+        } | null)?.getSelectableArray?.();
+        const sels: E.Sel[] = [];
+        const seen = new Set<string>();
+        for (const el of root.querySelectorAll<SVGGraphicsElement>('.abcjs-note')) {
+          if (!hits(el)) continue;
+          const found = list?.[Number(el.getAttribute('data-index'))];
+          if (!found || found.svgEl !== el) continue;
+          const startChar = found.absEl?.abcelem?.startChar;
+          if (typeof startChar !== 'number') continue;
+          const hit = E.abcToSrc(lineMapRef.current, startChar);
+          if (!hit) continue;
+          const kind = E.kindOf(envRef.current, hit);
+          if (kind !== 'note' && kind !== 'chord') continue;
+          const key = `${hit.voice}:${hit.at}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          sels.push(hit);
+        }
+        if (sels.length) {
+          setPicked(sels);
+          setRange(null);
+          setCaret(null);
+          setSel(null);
+          setExtendNext(false);
+          loopRef.current = { ...loopRef.current, rangeWhole: null };
+        }
+      } else {
+        let from = Infinity;
+        let to = -Infinity;
+        for (const el of root.querySelectorAll<SVGGraphicsElement>('[class*="abcjs-mm"]')) {
+          if (!hits(el)) continue;
+          const m = el.getAttribute('class')?.match(/(?:^|\s)abcjs-mm(\d+)/);
+          if (!m) continue;
+          const n = Number(m[1]) + 1;
+          from = Math.min(from, n);
+          to = Math.max(to, n);
+        }
+        if (from <= to) {
+          root.querySelectorAll('[selectable][transform]').forEach((x) => x.removeAttribute('transform'));
+          root.querySelector('svg')?.classList.remove('abcjs-dragging-in-progress');
+          setPicked([]);
+          setRange({ from, to });
+          setCaret(null);
+          setSel(null);
+          setExtendNext(false);
+        }
       }
       window.setTimeout(() => {
         marqueeRef.current = false;
@@ -1339,6 +1417,7 @@ export default function App() {
     noteHist();
     setSrc(prev.src);
     setSel(prev.sel);
+    setPicked([]);
   };
   const redo = () => {
     const next = redoRef.current.pop();
@@ -1347,10 +1426,15 @@ export default function App() {
     noteHist();
     setSrc(next.src);
     setSel(next.sel);
+    setPicked([]);
   };
 
   // The selection can go stale when the text is edited directly.
   const curSel = sel && E.validSel(env, sel) ? sel : null;
+  const pickedLive = picked.filter((s) => {
+    const kind = E.kindOf(env, s);
+    return E.validSel(env, s) && (kind === 'note' || kind === 'chord');
+  });
   // A selected note (or chord) has its own length; a rest or the end cursor is
   // a place to type into, so the toolbar shows and sets the length for new notes.
   const selKind = curSel && !curSel.after ? E.kindOf(env, curSel) : null;
@@ -1430,7 +1514,16 @@ export default function App() {
       const next = DRUMS[(i + (dir > 0 ? 1 : DRUMS.length - 1)) % DRUMS.length];
       apply(E.setStep(ev, curSel, drumStep(next)), true);
     },
-    octave: (dir: 1 | -1) => curSel && !selDrums && apply(E.octave(ev, curSel, dir), true),
+    octave: (dir: 1 | -1) => {
+      if (pickedLive.length) {
+        const r = E.shiftOctaves(ev, pickedLive, dir);
+        if (!r) return;
+        apply({ src: r.src, sel: null }, r.sels[0] ?? false);
+        setPicked(r.sels);
+        return;
+      }
+      if (curSel && !selDrums) apply(E.octave(ev, curSel, dir), true);
+    },
     // Picking a length sets it for new notes and, when a note is selected
     // (not the "after the end" cursor), changes that note too.
     duration: (d: number) => {
@@ -1571,6 +1664,10 @@ export default function App() {
         edit.tie();
         return true;
       case 'Escape':
+        if (pickedLive.length) {
+          setPicked([]);
+          return true;
+        }
         if (curSel) {
           setSel(null);
           return true;
@@ -1593,6 +1690,15 @@ export default function App() {
       .querySelectorAll('.legato-editsel, .legato-pending, .legato-editafter')
       .forEach((el) => el.classList.remove('legato-editsel', 'legato-pending', 'legato-editafter'));
     const shown = tuneRef.current;
+    if (pickedLive.length && shown) {
+      for (const s of pickedLive) {
+        const c = E.srcToAbc(sheet.lineMap, s.at);
+        if (c === null) continue;
+        const el = shown.getElementFromChar(c) as unknown as { abselem?: { elemset?: SVGElement[] } } | null;
+        for (const x of el?.abselem?.elemset ?? []) x.classList.add('legato-editsel');
+      }
+      return;
+    }
     if (!editing || !curSel || !shown) return;
     const c = E.srcToAbc(sheet.lineMap, curSel.at);
     if (c === null) return;
@@ -1616,7 +1722,7 @@ export default function App() {
       if (r.top < top) pane.scrollBy({ top: r.top - top, behavior: 'smooth' });
       else if (r.bottom > bottom) pane.scrollBy({ top: r.bottom - bottom, behavior: 'smooth' });
     }
-  }, [tune, editing, curSel?.at, curSel?.voice, curSel?.after, pending, sheet.lineMap]);
+  }, [tune, editing, curSel?.at, curSel?.voice, curSel?.after, pending, sheet.lineMap, pickedLive]);
 
   // Hovering above or below the selected note shows a faint note there, drawn on
   // the staff with ledger lines; clicking it adds that note to the chord (mouse
@@ -1768,6 +1874,10 @@ export default function App() {
     } else if (e.key === 'Escape') {
       if (modulesOpenRef.current) {
         closePatch();
+        return;
+      }
+      if (pickedLive.length) {
+        setPicked([]);
         return;
       }
       if (range || extendNext) clearSelection();
@@ -2537,7 +2647,20 @@ export default function App() {
             }}
           />
           <div className="score-bar">
-            {activeRange ? (
+            {pickedLive.length ? (
+              <div className="selection-bar" role="status">
+                <span className="sel-label">{tr("已選取 {n} 個音", { n: pickedLive.length })}</span>
+                <button className="toggle" onClick={() => edit.octave(1)} title={tr("高八度（⌘/Ctrl+↑）")}>
+                  {tr("高八度")}
+                </button>
+                <button className="toggle" onClick={() => edit.octave(-1)} title={tr("低八度（⌘/Ctrl+↓）")}>
+                  {tr("低八度")}
+                </button>
+                <button className="toggle" onClick={() => setPicked([])} aria-label={tr("取消選取")} title={tr("取消選取（Esc）")}>
+                  ✕
+                </button>
+              </div>
+            ) : activeRange ? (
               <div className="selection-bar" role="status">
                 <span className="sel-label">
                   {activeRange.to !== activeRange.from

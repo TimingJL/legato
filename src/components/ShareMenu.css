@@ -2,7 +2,7 @@
 .share-menu {
   position: fixed;
   z-index: 40;
-  width: 270px;
+  width: 320px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -42,7 +42,7 @@
   flex-direction: column;
   gap: 4px;
 }
-.share-menu-link input {
+.share-menu-link textarea {
   width: 100%;
   box-sizing: border-box;
   padding: 6px 8px;
@@ -51,6 +51,8 @@
   background: var(--paper);
   color: var(--text);
   font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+  line-height: 1.45;
+  resize: none;
 }
 .share-menu-closes {
   font-size: 12px;
