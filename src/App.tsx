@@ -3557,6 +3557,14 @@ export default function App() {
               >
                 {tr("下載")}
               </button>
+              <button
+                type="button"
+                className="toggle"
+                onClick={recheckScore}
+                title={tr("用最新的規則重新檢查這份譜：能自動修正的會修好，其他的重新列出來")}
+              >
+                {tr("↻ 重新檢查並修正")}
+              </button>
             </div>
           </div>
           {warnings}
