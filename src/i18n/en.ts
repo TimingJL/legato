@@ -675,4 +675,5 @@ export const en: Record<string, string> = {
   "（按 ⌘Z / Ctrl+Z 可以復原）": " (⌘Z / Ctrl+Z to undo)",
   "用最新的規則重新檢查這份譜：能自動修正的會修好，其他的重新列出來": "Check this score again with the latest rules: what can be fixed is fixed, the rest is listed again",
   "↻ 重新檢查並修正": "↻ Check again and fix",
+  "{n} 個被讀壞的三連音": "{n} broken triplets",
 };

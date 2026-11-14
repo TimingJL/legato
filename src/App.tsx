@@ -1279,6 +1279,7 @@ export default function App() {
     const r = recheck(src);
     setNotesOpen(false);
     const fixed = [
+      r.triplets ? tr("{n} 個被讀壞的三連音", { n: r.triplets }) : '',
       r.measures ? tr("{n} 個小節的拍數", { n: r.measures }) : '',
       r.dynamics ? tr("{n} 個重複的記號", { n: r.dynamics }) : '',
       r.hairpins ? tr("{n} 個漸強漸弱", { n: r.hairpins }) : '',

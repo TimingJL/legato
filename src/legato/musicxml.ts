@@ -253,6 +253,33 @@ function breakIncompleteTuplets(list: Event[]) {
   }
 }
 
+/**
+ * A scan can split a tuplet across voices and leave a short gap between its
+ * notes: "(3 D E", a rest, then F still marked as part of the tuplet. Merged
+ * back onto one timeline, that gap is a rest of a third of a beat that throws
+ * the rest of the measure off. When dropping such rests (each shorter than the
+ * tuplet's notes) leaves the tuplet with all its notes, drop them.
+ */
+function healSplitTuplets(list: Event[]) {
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i].prefix.match(/\((\d+)/);
+    if (!m || list[i].written === undefined) continue;
+    const want = Number(m[1]);
+    const unit = list[i].dur;
+    let have = 1;
+    const gaps: number[] = [];
+    for (let j = i + 1; j < list.length && have < want; j++) {
+      const e = list[j];
+      if (/\(\d/.test(e.prefix)) break; // another tuplet starts
+      if (e.written !== undefined && e.pitches.length) have++;
+      else if (!e.pitches.length && e.written === undefined && e.dur < unit - 1e-6 && !e.lyricVerses.length) gaps.push(j);
+      else break;
+    }
+    if (have < want || !gaps.length) continue;
+    for (const j of gaps.reverse()) list.splice(j, 1);
+  }
+}
+
 /** Lengths one rest can show: plain, dotted and double-dotted notes (quarters). */
 const REST_SIZES = [4, 3.5, 3, 2, 1.75, 1.5, 1, 0.875, 0.75, 0.5, 0.375, 0.25, 0.125, 0.0625];
 
@@ -623,7 +650,8 @@ function splitRests(list: Event[]) {
 }
 
 /** Can ABC write this length (quarters) as a plain note? Only halves, quarters… of a beat. */
-const writable = (q: number) => Math.abs(q * 64 - Math.round(q * 64)) < 1e-6;
+// (Merged timelines are rounded to a millionth of a beat, so allow a little.)
+const writable = (q: number) => Math.abs(q * 64 - Math.round(q * 64)) < 1e-3;
 
 /**
  * Make one voice's measure exactly `target` long in lengths ABC can write.
@@ -634,6 +662,11 @@ const writable = (q: number) => Math.abs(q * 64 - Math.round(q * 64)) < 1e-6;
  */
 function fitMeasure(list: Event[], target: number): boolean {
   const GRID = 8; // per quarter: 32nd notes
+  // Slivers of rest left by merging voices' timelines are nothing.
+  for (let i = list.length - 1; i >= 0; i--) {
+    const e = list[i];
+    if (!e.pitches.length && e.dur < 1e-4 && !e.prefix && !e.lyricVerses.length) list.splice(i, 1);
+  }
   // A tuplet ("(3" and the notes after it that carry a written length) moves as one.
   const blocks: Event[][] = [];
   for (let i = 0; i < list.length; ) {
@@ -645,13 +678,19 @@ function fitMeasure(list: Event[], target: number): boolean {
   }
   const len = (b: Event[]) => b.reduce((s, e) => s + e.dur, 0);
   const total = blocks.reduce((s, b) => s + len(b), 0);
-  const plainOk = (b: Event[]) => (b.length > 1 ? writable(len(b)) : writable(b[0].written ?? b[0].dur));
-  if (Math.abs(total - target) < 1e-6 && blocks.every(plainOk)) return false;
+  // Nothing at all long (a sliver carrying a mark) takes no time: fine as it is.
+  const plainOk = (b: Event[]) =>
+    len(b) < 1e-4 || (b.length > 1 ? writable(len(b)) : writable(b[0].written ?? b[0].dur));
+  if (Math.abs(total - target) < 1e-4 && blocks.every(plainOk)) return false;
 
   const out: Event[] = [];
   let at = 0;
   let end = 0;
   blocks.forEach((b, k) => {
+    if (len(b) < 1e-4) {
+      out.push(...b);
+      return;
+    }
     end += len(b);
     const to = k === blocks.length - 1 ? target : Math.min(target, Math.max(at, Math.round(end * GRID) / GRID));
     const room = to - at;
@@ -1172,6 +1211,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
       outs.forEach((out, vi) => {
         const k = ownKeys[vi];
         const list = events.get(k)!;
+        healSplitTuplets(list);
         breakIncompleteTuplets(list);
         let filled = 0;
         for (let i = 0; i < list.length; i++) {

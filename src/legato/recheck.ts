@@ -1,7 +1,8 @@
 // "Check again": apply today's import rules to a score already in the library,
 // without the original file. What can be fixed from the score alone is fixed
-// (measures with the wrong number of beats, a dynamic written twice, hairpins
-// whose start and end don't pair up); the rest is listed again as reminders.
+// (a triplet broken by a stray third-of-a-beat rest, measures with the wrong
+// number of beats, a dynamic written twice, hairpins whose start and end don't
+// pair up); the rest is listed again as reminders.
 import * as E from './edit';
 import { parseLegato } from './format';
 import { checkScore } from './validate';
@@ -15,6 +16,7 @@ const hairpinKind = (name: string) => (name === '<' || name === 'crescendo' ? 'c
 export interface RecheckReport {
   src: string;
   measures: number;
+  triplets: number;
   dynamics: number;
   hairpins: number;
   /** Reminders left, to check against the original. */
@@ -85,16 +87,15 @@ export function tidyMarks(src: string): { src: string; dynamics: number; hairpin
   return { src: out.join(''), dynamics, hairpins };
 }
 
-/** The leading `//` reminder block, removed (it is written again from a fresh check). */
+/**
+ * The reminders at the top, removed: every `//` line (and blank line) before
+ * the first line of the score itself. They are written again from a fresh check.
+ */
 function withoutReminders(src: string): string {
   const lines = src.split('\n');
   let i = 0;
-  while (i < lines.length && !lines[i].trim()) i++;
-  const start = i;
-  while (i < lines.length && lines[i].trim().startsWith('//')) i++;
-  if (i === start) return src;
-  while (i < lines.length && !lines[i].trim()) i++;
-  return [...lines.slice(0, start), ...lines.slice(i)].join('\n');
+  while (i < lines.length && (!lines[i].trim() || lines[i].trim().startsWith('//'))) i++;
+  return lines.slice(i).join('\n');
 }
 
 const isBeatIssue = (message: string) => /第\s*\d+\s*小節是\s*[\d.]+\s*拍|has [\d.]+ beats/.test(message);
@@ -102,6 +103,27 @@ const isBeatIssue = (message: string) => /第\s*\d+\s*小節是\s*[\d.]+\s*拍|h
 export function recheck(src: string): RecheckReport {
   const tidy = tidyMarks(withoutReminders(src));
   let text = tidy.src;
+
+  // Triplets a scan broke (a stray rest of about a third of a beat), before
+  // fitting measures: put back, a triplet sounds as written.
+  let triplets = 0;
+  const voiceCount = parseLegato(text).score.voices.length;
+  for (let v = 0; v < voiceCount; v++) {
+    const parsed0 = parseLegato(text);
+    const odd = new Set(
+      E.voiceTokens(parsed0, v, E.contextOf(parsed0))
+        .filter((t) => t.kind === 'rest' && [1 / 3, 2 / 3].some((x) => Math.abs(t.dur * 4 - x) < 0.07))
+        .map((t) => t.measure + 1),
+    );
+    for (const m of odd) {
+      const parsed = parseLegato(text);
+      const edit = E.restoreTriplet({ src: text, parsed, ctx: E.contextOf(parsed) }, v, m);
+      if (edit) {
+        text = edit.src;
+        triplets++;
+      }
+    }
+  }
 
   // Measures with the wrong number of beats, one at a time (each fix moves the text).
   let measures = 0;
@@ -127,6 +149,7 @@ export function recheck(src: string): RecheckReport {
   return {
     src: withIssueNotes(text, issues, tr("重新檢查：下列地方需要對照原譜確認")),
     measures,
+    triplets,
     dynamics: tidy.dynamics,
     hairpins: tidy.hairpins,
     left: issues.length,

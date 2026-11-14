@@ -1315,3 +1315,71 @@ export function fitMeasureLength(env: Env, voice: number, measure: number): Edit
   for (const e of edits.sort((a, b) => b.from - a.from)) src = splice(src, e.from, e.to, e.text);
   return { src, sel: null };
 }
+
+/** Note lengths with a plain symbol, in beats (quarters): whole down to 32nd, dotted ones too. */
+const STANDARD_BEATS = [4, 3, 2, 1.5, 1, 0.75, 0.5, 0.375, 0.25, 0.125];
+/** About a third or two thirds of a beat (also after `fitMeasureLength` put it on its grid). */
+const thirdish = (beats: number) => [1 / 3, 2 / 3].some((x) => Math.abs(beats - x) < 0.07);
+
+/**
+ * A triplet a scan broke: a stray rest of about a third of a beat between three
+ * notes of the same length ("D E z/3 F", or "D E z3/8 F" after a fit). Take the
+ * rest out, make the three notes a triplet again, give a note left at an odd
+ * length (5/8) the next plain length that still fits, and fill the measure with
+ * rests. Null when the measure doesn't look like that. `measure` counts from 1.
+ */
+export function restoreTriplet(env: Env, voice: number, measure: number): Edit | null {
+  const { parsed, ctx } = env;
+  if (!parsed.score.voices[voice]) return null;
+  const toks = voiceTokens(parsed, voice, ctx).filter((t) => t.measure === measure - 1 && (isMusic(t) || t.kind === 'tuplet'));
+  if (!toks.length || toks.some((t) => t.kind === 'tuplet')) return null;
+  const beats = (t: VTok) => t.dur * 4; // quarters
+  const ri = toks.findIndex((t, i) => t.kind === 'rest' && i > 0 && i < toks.length - 1 && thirdish(beats(t)));
+  if (ri < 0) return null;
+  const pitched = toks.map((_, i) => i).filter((i) => toks[i].kind !== 'rest');
+  // Windows of three notes in a row, preferring one around the rest.
+  const windows: number[][] = [];
+  for (let s = 0; s + 2 < pitched.length; s++) windows.push(pitched.slice(s, s + 3));
+  const rank = (w: number[]) => (w[0] < ri && ri < w[2] ? 0 : w[2] < ri ? 1 + (ri - w[2]) : 10 + (w[0] - ri));
+  const win = windows
+    .filter((w) => {
+      const l = beats(toks[w[0]]);
+      return l <= 2 && STANDARD_BEATS.includes(+l.toFixed(3)) && w.every((i) => Math.abs(beats(toks[i]) - l) < 1e-6);
+    })
+    .sort((a, b) => rank(a) - rank(b))[0];
+  if (!win) return null;
+
+  const target = ctx.meter * 4; // quarters in the measure
+  const tripletLen = beats(toks[win[0]]) * 2;
+  const edits: { from: number; to: number; text: string }[] = [];
+  edits.push({ from: toks[ri].abs, to: toks[ri].absEnd, text: '' });
+  edits.push({ from: toks[win[0]].abs, to: toks[win[0]].abs, text: '(3' });
+  // The rest of the measure, outside the triplet and without the stray rest.
+  const others = toks.filter((_, i) => i !== ri && !win.includes(i));
+  let used = tripletLen;
+  const lens = others.map((t) => beats(t));
+  lens.forEach((l, k) => {
+    if (STANDARD_BEATS.some((x) => Math.abs(x - l) < 1e-6)) return;
+    const room = target - used - lens.reduce((s, x, j) => s + (j === k ? 0 : x), 0);
+    // Back up to a whole beat if it fits (a note cut short by an earlier fit), else the next plain length.
+    const whole = Math.ceil(l - 1e-6);
+    const up =
+      whole <= room + 1e-6 && STANDARD_BEATS.includes(whole)
+        ? whole
+        : [...STANDARD_BEATS].reverse().find((x) => x >= l - 1e-6 && x <= room + 1e-6);
+    if (up !== undefined) lens[k] = up;
+  });
+  used += lens.reduce((s, x) => s + x, 0);
+  if (used > target + 1e-6) return null;
+  others.forEach((t, k) => {
+    if (Math.abs(lens[k] - beats(t)) > 1e-6) edits.push({ from: t.abs, to: t.absEnd, text: withLen(t, lens[k] * 0.25, ctx.unit) });
+  });
+  if (target - used > 1e-6) {
+    const last = toks[toks.length - 1];
+    const fill = rests(ctx, used * 0.25, (target - used) * 0.25);
+    edits.push({ from: last.absEnd, to: last.absEnd, text: ' ' + fill.join(' ') });
+  }
+  let src = env.src;
+  for (const e of edits.sort((a, b) => b.from - a.from || (a.text ? 1 : -1))) src = splice(src, e.from, e.to, e.text);
+  return { src, sel: null };
+}
