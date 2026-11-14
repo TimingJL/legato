@@ -638,4 +638,12 @@ export const en: Record<string, string> = {
   "⬇ 下載圖片": "⬇ Download image",
   "不會過期": "Never expires",
   "產生連結失敗，請稍後再試": "Couldn’t make the link. Please try again later.",
+  "第 {p0} 小節": "Measure {p0}",
+  "第 {p0}–{p1} 小節": "Measures {p0}–{p1}",
+  "低到 {p0}": " go down to {p0}",
+  "高到 {p0}": " go up to {p0}",
+  "{p0}{p1}，超出這個聲部的音域，可能讀錯了八度": "{p0}{p1}, outside this part’s range; maybe a misread octave",
+  "第 {p0} 小節其他聲部都在唱，這一部卻是休止符，可能漏讀了音符": "Measure {p0}: the other parts sing here but this one rests; a note may have been missed",
+  "第 {p0} 小節一個音唱「{p1}」兩個字，可能漏讀了一個音符": "Measure {p0}: one note sings two characters “{p1}”; a note may have been missed",
+  "// 自動修正：第 {measure} 小節 {names}：節奏辨識不完整，已調整成剛好一小節，請對照原譜": "// Auto-fixed: measure {measure}, {names}: rhythm not fully recognized, adjusted to fill exactly one measure. Check it against the original",
 };

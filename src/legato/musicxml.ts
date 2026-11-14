@@ -622,6 +622,61 @@ function splitRests(list: Event[]) {
   }
 }
 
+/** Can ABC write this length (quarters) as a plain note? Only halves, quarters… of a beat. */
+const writable = (q: number) => Math.abs(q * 64 - Math.round(q * 64)) < 1e-6;
+
+/**
+ * Make one voice's measure exactly `target` long in lengths ABC can write.
+ * A misread measure (a tuplet split across voices, a rest of a third of a beat)
+ * would otherwise come out too long, and every later bar of that part would be
+ * late. Note ends move to the nearest 32nd and the last one to the bar line; a
+ * whole tuplet that keeps its length stays a tuplet. Returns whether it changed.
+ */
+function fitMeasure(list: Event[], target: number): boolean {
+  const GRID = 8; // per quarter: 32nd notes
+  // A tuplet ("(3" and the notes after it that carry a written length) moves as one.
+  const blocks: Event[][] = [];
+  for (let i = 0; i < list.length; ) {
+    let j = i + 1;
+    if (/\(\d/.test(list[i].prefix) && list[i].written !== undefined)
+      while (j < list.length && list[j].written !== undefined && !/\(\d/.test(list[j].prefix)) j++;
+    blocks.push(list.slice(i, j));
+    i = j;
+  }
+  const len = (b: Event[]) => b.reduce((s, e) => s + e.dur, 0);
+  const total = blocks.reduce((s, b) => s + len(b), 0);
+  const plainOk = (b: Event[]) => (b.length > 1 ? writable(len(b)) : writable(b[0].written ?? b[0].dur));
+  if (Math.abs(total - target) < 1e-6 && blocks.every(plainOk)) return false;
+
+  const out: Event[] = [];
+  let at = 0;
+  let end = 0;
+  blocks.forEach((b, k) => {
+    end += len(b);
+    const to = k === blocks.length - 1 ? target : Math.min(target, Math.max(at, Math.round(end * GRID) / GRID));
+    const room = to - at;
+    if (room < 1e-6) return; // squeezed out
+    if (b.length > 1 && Math.abs(room - len(b)) < 1e-6) out.push(...b);
+    else {
+      // Plain notes sharing the room on the grid; a tuplet that had to stretch loses its marker.
+      const each = Math.max(1 / GRID, Math.floor((room / b.length) * GRID) / GRID);
+      let left = room;
+      b.forEach((e, j) => {
+        const d = j === b.length - 1 ? left : Math.min(each, left);
+        if (d < 1e-6) return;
+        e.prefix = e.prefix.replace(/\(\d+(:\d+)*/, '');
+        e.dur = d;
+        e.written = undefined;
+        out.push(e);
+        left -= d;
+      });
+    }
+    at = to;
+  });
+  list.splice(0, list.length, ...out);
+  return true;
+}
+
 /**
  * Scanned scores often call every sung part just "Voice". Four such parts are
  * soprano, alto, tenor and bass, top to bottom; otherwise they get numbers.
@@ -682,6 +737,8 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
   let headerMeter = '4/4';
   let headerTempo: number | null = null;
   const voices: VoiceOut[] = [];
+  // Measures of a voice reshaped to fit the meter (listed for checking).
+  const fitted: { out: VoiceOut; measure: number }[] = [];
   // Every part gets each measure as long as the longest part has it, so the bar
   // lines of all parts line up even when one part is short a beat (common after
   // scanning a PDF).
@@ -1114,6 +1171,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
         }
         filled = list.reduce((s, e) => s + e.dur, 0);
         if (target - filled > 1e-6) list.push(emptyEvent(target - filled));
+        if (fitMeasure(list, target)) fitted.push({ out, measure: mi + 1 });
         splitRests(list);
 
         // A mark that arrived after the last note still belongs to this measure.
@@ -1234,6 +1292,20 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
     const [measure, what] = k.split('|');
     out.push(tr("// 自動修正：第 {measure} 小節 {names}：{what}", { measure, names: names.join('、'), what }));
   }
+  // Measures reshaped here so they fit the meter: one misread measure, not the rest of the part.
+  const reshaped = new Map<number, string[]>();
+  for (const f of fitted) {
+    const names = reshaped.get(f.measure) ?? [];
+    if (!names.includes(f.out.name)) names.push(f.out.name);
+    reshaped.set(f.measure, names);
+  }
+  for (const [measure, names] of [...reshaped].sort((a, b) => a[0] - b[0]))
+    out.push(
+      tr("// 自動修正：第 {measure} 小節 {names}：節奏辨識不完整，已調整成剛好一小節，請對照原譜", {
+        measure,
+        names: names.join('、'),
+      }),
+    );
 
   // A part that stops early gets rests for the measures the others still have.
   for (const v of voices) {
