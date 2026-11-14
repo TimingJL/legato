@@ -17,6 +17,7 @@
     "abcjs": "^6.4.4",
     "fflate": "^0.8.2",
     "jspdf": "^4.2.1",
+    "qrcode-generator": "2.0.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "satori": "^0.63.2",

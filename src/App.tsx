@@ -34,6 +34,7 @@ import {
 } from './legato/share';
 import { formatExpiry, type ShareExpiry } from './legato/shareExpiry';
 import { ShareMenu } from './components/ShareMenu';
+import { QrDialog } from './components/QrDialog';
 import { MoreMenu } from './components/MoreMenu';
 import { ScoreToolsMenu } from './components/ScoreToolsMenu';
 import './components/SettingsTabs.css';
@@ -48,7 +49,7 @@ import {
   scoreTitle,
   type Library,
 } from './legato/library';
-import { downloadScore } from './legato/download';
+import { downloadScore, fileTitle } from './legato/download';
 import { Drawer } from './components/Drawer';
 import { ModuleRail } from './components/ModuleRail';
 import {
@@ -2144,22 +2145,19 @@ export default function App() {
       }
     });
 
-  // The phone's share sheet (where there is one); otherwise copy the link.
-  const nativeShare = (expiry = shareExpiry) =>
+  // The link as a QR code, for a room to scan.
+  const [qrLink, setQrLink] = useState<SharedLink | null>(null);
+  const showQr = (expiry = shareExpiry) =>
     once(async () => {
       try {
         const link = await shareUrl(src, expiry);
         setLastLink({ ...link, src, expiry });
-        await navigator.share({ title: score.title || 'Legato', url: link.url });
-        return;
-      } catch (e) {
-        if ((e as Error).name === 'AbortError') return; // closed the share sheet
+        setShareMenu(null);
+        setQrLink(link);
+      } catch {
+        setToast(tr("產生連結失敗，請稍後再試"));
       }
-      // The browser refused (e.g. it wanted a fresher tap): copy instead.
-      sharingRef.current = false;
-      await copyShare(src, expiry);
     });
-  const canNativeShare = typeof navigator.share === 'function' && window.matchMedia('(pointer: coarse)').matches;
 
   const hasTransposing = score.voices.some((v) => v.transposition !== 'C');
 
@@ -2911,12 +2909,20 @@ export default function App() {
           expiry={shareExpiry}
           onExpiry={setShareExpiry}
           busy={sharing}
-          canNativeShare={canNativeShare}
           link={lastLink && lastLink.src === src && lastLink.expiry === shareExpiry ? lastLink : null}
           closesNote={(l) => (l.expiresAt !== null ? tr("{p0} 前有效", { p0: formatExpiry(l.expiresAt) }) : tr("不會過期（短網址服務現在用不了）"))}
           onCopy={() => void copyShare()}
-          onShare={() => void nativeShare()}
+          onQr={() => void showQr()}
           onClose={() => setShareMenu(null)}
+        />
+      )}
+      {qrLink && (
+        <QrDialog
+          url={qrLink.url}
+          title={score.title || 'Legato'}
+          note={qrLink.expiresAt !== null ? tr("{p0} 前有效", { p0: formatExpiry(qrLink.expiresAt) }) : tr("不會過期")}
+          fileName={fileTitle(src)}
+          onClose={() => setQrLink(null)}
         />
       )}
       {voiceMenu && score.voices[voiceMenu.voice] && (

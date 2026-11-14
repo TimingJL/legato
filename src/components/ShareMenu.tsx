@@ -1,5 +1,4 @@
-// The share button's menu: how long the link stays open, then copy it (or the
-// phone's share sheet).
+// The share button's menu: how long the link stays open, then copy it or show it as a QR code.
 import { useEffect, useRef, useState } from 'react';
 import { SHARE_EXPIRIES, type ShareExpiry } from '../legato/shareExpiry';
 import type { SharedLink } from '../legato/share';
@@ -13,12 +12,12 @@ export function ShareMenu(p: {
   expiry: ShareExpiry;
   onExpiry: (x: ShareExpiry) => void;
   busy: boolean;
-  canNativeShare: boolean;
   /** The link made for this score and lifetime, once there is one. */
   link: SharedLink | null;
   closesNote: (link: SharedLink) => string;
   onCopy: () => void;
-  onShare: () => void;
+  /** Show the link as a QR code (making the link first if needed). */
+  onQr: () => void;
   onClose: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -80,15 +79,13 @@ export function ShareMenu(p: {
         </div>
       )}
       <div className="share-menu-actions">
-        {p.canNativeShare && (
-          <button className="primary" disabled={p.busy} onClick={p.onShare}>
-            {p.busy ? tr("產生連結中…") : tr("分享…")}
-          </button>
-        )}
-        <button className={p.canNativeShare ? 'ghost' : 'primary'} disabled={p.busy} onClick={p.onCopy}>
-          {p.busy && !p.canNativeShare ? tr("產生連結中…") : p.link ? tr("🔗 再複製一次") : tr("🔗 複製連結")}
+        <button className="primary" disabled={p.busy} onClick={p.onCopy}>
+          {p.busy ? tr("產生連結中…") : tr("🔗 複製連結")}
         </button>
       </div>
+      <button className="ghost share-menu-qr" disabled={p.busy} onClick={p.onQr}>
+        {tr("顯示 QR Code")}
+      </button>
       <p className="share-menu-note">{tr("對方要在期限內打開。打開後譜就存進他的譜庫，之後不受期限影響。")}</p>
     </div>
   );

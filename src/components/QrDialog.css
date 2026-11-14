@@ -1,0 +1,34 @@
+/* QR code of a share link. */
+.modal.qr-dialog {
+  width: min(380px, calc(100vw - 24px));
+  z-index: 1;
+}
+.qr-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 16px;
+  text-align: center;
+}
+.qr-code {
+  width: min(280px, 70vw);
+  height: auto;
+  border-radius: 8px;
+}
+.qr-note {
+  margin: 0;
+  font-size: 14px;
+  color: var(--accent-ink);
+}
+.qr-body .setting-note {
+  margin: 0;
+}
+.qr-too-long {
+  margin: 8px 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.qr-dialog .modal-foot .setting-note {
+  flex: 1;
+}
