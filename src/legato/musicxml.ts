@@ -856,6 +856,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
     const lastTied = new Map<string, boolean[]>();
     const openSlurs = new Map<string, Set<string>>();
     const pendingMark = new Map<string, string>(); // staff → marks waiting for the next note
+    const lastDynamic = new Map<string, string>(); // staff → the dynamic given last in this measure
     const pendingGraces = new Map<string, GraceNote[]>();
     const openWedge = new Map<string, 'crescendo' | 'diminuendo'>();
     let lastTempo = headerTempo;
@@ -869,8 +870,13 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
         }
       }
     }
+    // Scans often give the same dynamic twice ("mp mp"): a mark already waiting
+    // for this staff's next note isn't added again.
     const addMark = (staff: string, mark: string) => {
-      if (mark) pendingMark.set(staff, (pendingMark.get(staff) ?? '') + mark);
+      if (!mark) return;
+      const have = pendingMark.get(staff) ?? '';
+      const fresh = (mark.match(/![^!]*!|[^!]+/g) ?? []).filter((t) => !(t.startsWith('!') && have.includes(t)));
+      pendingMark.set(staff, have + fresh.join(''));
     };
     const noteTempo = (staff: string, q: number) => {
       const bpm = Math.round(q);
@@ -888,6 +894,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
     const curClef = new Map(clefs);
 
     measures.forEach((m, mi) => {
+      lastDynamic.clear();
       const events = new Map<string, Event[]>(keys.map((k) => [k, []]));
       const inline: string[] = []; // inline fields for all voices in this measure
       const staffInline = new Map<string, string[]>(); // clef changes, per staff
@@ -942,15 +949,28 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
             if (dirType) {
               for (const c of Array.from(dirType.children)) {
                 const kind = c.localName;
-                if (kind === 'dynamics') mark += dynamicsMarks(c);
+                if (kind === 'dynamics') {
+                  // The same dynamic again in the same measure (a scan reading it
+                  // twice, onto the next note) says nothing new.
+                  const dyn = dynamicsMarks(c);
+                  if (dyn && lastDynamic.get(staff) === dyn) continue;
+                  if (dyn) lastDynamic.set(staff, dyn);
+                  mark += dyn;
+                }
                 else if (kind === 'wedge') {
                   const id = `${staff}|${c.getAttribute('number') || '1'}`;
                   const type = c.getAttribute('type');
+                  // Starts and stops must pair up: a scan's repeated start (the same
+                  // hairpin read twice) is dropped, and so is a stop with nothing open;
+                  // an unmatched mark makes the hairpin run off across the line.
+                  const open = openWedge.get(id);
                   if (type === 'crescendo' || type === 'diminuendo') {
+                    if (open === type) continue;
+                    if (open) mark += `!${open})!`;
                     openWedge.set(id, type);
                     mark += `!${type}(!`;
-                  } else if (type === 'stop') {
-                    mark += `!${openWedge.get(id) ?? 'crescendo'})!`;
+                  } else if (type === 'stop' && open) {
+                    mark += `!${open})!`;
                     openWedge.delete(id);
                   }
                 } else if (kind === 'octave-shift') {

@@ -44,6 +44,7 @@ import { keyName, keyOptions, parseKey, transposeTo } from './legato/keys';
 import { DEFAULT_TRANSPOSITION, TRANSPOSITIONS } from './legato/transpositions';
 import {
   actions,
+  findShared,
   currentScore,
   ensureCurrent,
   loadLibrary,
@@ -596,6 +597,27 @@ export default function App() {
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
+  // A shared score that matches one already in the library by title: ask what to do.
+  const [shareChoice, setShareChoice] = useState<{
+    src: string;
+    match: { projectId: string; scoreId: string; title: string };
+  } | null>(null);
+  const libRef = useRef(lib);
+  libRef.current = lib;
+  /** A score from a share link: add it, open the copy already here, or ask. */
+  const receiveShared = (shared: string) => {
+    const match = findShared(libRef.current, shared);
+    if (!match) {
+      setLib((l) => actions.addScore(l, l.current.projectId, shared));
+      setToast(tr("已把分享的譜加到你的譜庫"));
+    } else if (match.same) {
+      setLib((l) => actions.open(l, match.projectId, match.scoreId));
+      setToast(tr("這份譜已經在你的譜庫裡了，直接幫你打開"));
+    } else setShareChoice({ src: shared, match });
+  };
+  const receiveSharedRef = useRef(receiveShared);
+  receiveSharedRef.current = receiveShared;
+
   useEffect(() => {
     const clearHash = () =>
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -605,7 +627,7 @@ export default function App() {
       const reading = scoreFromLocation();
       clearHash();
       void reading.then((shared) => {
-        if (shared) setLib((l) => actions.addScore(l, l.current.projectId, shared));
+        if (shared) receiveSharedRef.current(shared);
         else setToast(tr("這個分享連結打不開，可能被截斷了。請對方改傳檔案。"));
       });
     };
@@ -615,10 +637,7 @@ export default function App() {
     if (id) {
       window.history.replaceState(null, '', '/' + window.location.search);
       scoreFromShortLink(id)
-        .then((shared) => {
-          setLib((l) => actions.addScore(l, l.current.projectId, shared));
-          setToast(tr("已把分享的譜加到你的譜庫"));
-        })
+        .then((shared) => receiveSharedRef.current(shared))
         .catch((e: Error) => setToast(tr(e.message)));
     }
     window.addEventListener('hashchange', onHash);
@@ -1225,6 +1244,33 @@ export default function App() {
       lit.forEach((el) => el.classList.add('legato-flash'));
       window.setTimeout(() => lit.forEach((el) => el.classList.remove('legato-flash')), 2600);
     }, delay);
+  };
+
+  /**
+   * Every "wrong number of beats" reminder at once, as one change (one undo).
+   * Reminders of other kinds need a look at the original, so they stay.
+   */
+  const fixAllNotes = () => {
+    const names = score.voices.map((v) => v.name);
+    let next = src;
+    const done = new Set<string>();
+    for (const text of notes.filter(isBeatNote)) {
+      const place = notePlace(text, names);
+      const voice = place?.voices[0];
+      if (!place || voice === undefined) continue;
+      const parsedNext = parseLegato(next);
+      const edit = E.fitMeasureLength({ src: next, parsed: parsedNext, ctx: E.contextOf(parsedNext) }, voice, place.from);
+      done.add(text); // fixed now, or already fine
+      if (edit) next = edit.src;
+    }
+    if (!done.size) return;
+    const still = new Set(checkScore(next).map((i) => i.message));
+    next = dropHeaderNote(next, (line) => !done.has(line) && (!/^Music Line:/.test(line) || still.has(line)));
+    apply({ src: next, sel: null });
+    setNotesOpen(false);
+    setToast(
+      tr("已把 {n} 個拍數不對的小節調整成剛好一小節，請對照原譜（按 ⌘Z / Ctrl+Z 可以復原）", { n: done.size }),
+    );
   };
 
   /** "Measure 116 has 4⅓ beats": reshape that measure to fit, drop the reminder, and show it. */
@@ -3636,6 +3682,60 @@ export default function App() {
         </div>
       </div>
 
+      {shareChoice && (
+        <div className="modal-root open">
+          <div className="modal-backdrop" onClick={() => setShareChoice(null)} />
+          <div className="modal share-choice" role="dialog" aria-modal="true" aria-label={tr("收到分享的譜")}>
+            <header className="modal-head">
+              <div className="modal-title">
+                <h2>{tr("你的譜庫已經有「{title}」", { title: shareChoice.match.title })}</h2>
+              </div>
+              <button className="icon" onClick={() => setShareChoice(null)} aria-label={tr("關閉")}>
+                ✕
+              </button>
+            </header>
+            <div className="modal-body">
+              <p>{tr("分享的版本和你譜庫裡的不一樣（可能你改過，或對方更新了）。要怎麼處理？")}</p>
+              <div className="share-choice-actions">
+                <button
+                  className="primary"
+                  onClick={() => {
+                    const { src: shared, match } = shareChoice;
+                    const title = tr("{title}（分享的版本）", { title: match.title });
+                    const copy = shared.replace(/^#\s+.+$/m, `# ${title}`);
+                    setLib((l) => actions.addScore(l, match.projectId, copy));
+                    setShareChoice(null);
+                    setToast(tr("已另存為「{title}」，你原本的譜沒有動", { title }));
+                  }}
+                >
+                  {tr("另存一份新的")}
+                </button>
+                <button
+                  onClick={() => {
+                    const { match } = shareChoice;
+                    setLib((l) => actions.open(l, match.projectId, match.scoreId));
+                    setShareChoice(null);
+                  }}
+                >
+                  {tr("打開我原本的，不用分享的")}
+                </button>
+                <button
+                  className="danger"
+                  onClick={() => {
+                    const { src: shared, match } = shareChoice;
+                    setLib((l) => actions.replaceScore(l, match.projectId, match.scoreId, shared));
+                    setShareChoice(null);
+                    setToast(tr("已換成分享的版本"));
+                  }}
+                >
+                  {tr("換成分享的版本（我原本的修改會不見）")}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className={`modal-root ${notesOpen ? 'open' : ''}`} inert={!notesOpen}>
         <div className="modal-backdrop" onClick={() => setNotesOpen(false)} />
         <div className="modal notes-dialog" role="dialog" aria-modal="true" aria-label={tr("提醒")}>
@@ -3687,6 +3787,15 @@ export default function App() {
           {notes.length > 0 && (
             <footer className="modal-foot">
               <span />
+              {notes.filter(isBeatNote).length > 1 && (
+                <button
+                  className="primary"
+                  onClick={fixAllNotes}
+                  title={tr("拍數不對的小節全部調整成剛好一小節；其他提醒要對照原譜，會留著")}
+                >
+                  {tr("拍數全部修正（{n} 個）", { n: notes.filter(isBeatNote).length })}
+                </button>
+              )}
               <button
                 onClick={() => {
                   setSrc(dropHeaderNotes(src));

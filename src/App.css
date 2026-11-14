@@ -2560,3 +2560,18 @@ a.contact:hover {
   width: 56px;
 }
 
+
+/* A shared score that is already in the library: what to do with it. */
+.modal.share-choice {
+  width: min(440px, calc(100vw - 24px));
+}
+.share-choice p {
+  margin: 10px 0 14px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.share-choice-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

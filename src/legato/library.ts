@@ -94,6 +94,22 @@ function mapProject(lib: Library, projectId: string, fn: (p: Project) => Project
   return { ...lib, projects: lib.projects.map((p) => (p.id === projectId ? fn(p) : p)) };
 }
 
+/**
+ * A score in the library that a shared one is "the same" as: one with the very
+ * same text, else one with the same title (an earlier copy, maybe edited since).
+ */
+export function findShared(
+  lib: Library,
+  src: string,
+): { projectId: string; scoreId: string; title: string; same: boolean } | null {
+  const all = lib.projects.flatMap((p) => p.scores.map((s) => ({ projectId: p.id, s })));
+  const same = all.find(({ s }) => s.src === src);
+  if (same) return { projectId: same.projectId, scoreId: same.s.id, title: scoreTitle(src), same: true };
+  const title = scoreTitle(src);
+  const named = all.find(({ s }) => scoreTitle(s.src) === title);
+  return named ? { projectId: named.projectId, scoreId: named.s.id, title, same: false } : null;
+}
+
 export const actions = {
   updateCurrentSrc(lib: Library, src: string): Library {
     const { projectId, scoreId } = lib.current;
@@ -101,6 +117,15 @@ export const actions = {
       ...p,
       scores: p.scores.map((s) => (s.id === scoreId ? { ...s, src, updatedAt: Date.now() } : s)),
     }));
+  },
+
+  /** Put new text into a score (e.g. a shared version over an older copy) and open it. */
+  replaceScore(lib: Library, projectId: string, scoreId: string, src: string): Library {
+    const next = mapProject(lib, projectId, (p) => ({
+      ...p,
+      scores: p.scores.map((s) => (s.id === scoreId ? { ...s, src, updatedAt: Date.now() } : s)),
+    }));
+    return { ...next, current: { projectId, scoreId } };
   },
 
   open(lib: Library, projectId: string, scoreId: string): Library {
