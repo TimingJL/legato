@@ -1241,3 +1241,77 @@ export function setKeyFrom(env: Env, m: number, key: string | null, sel: Sel | n
   };
   return { src, sel: moved };
 }
+
+// ---------- Fixing a measure's length ----------
+
+/** Can ABC write this length (whole notes) plainly? Halves, quarters… down to 256ths. */
+const plainLen = (w: number) => Math.abs(w * 256 - Math.round(w * 256)) < 1e-6;
+
+/**
+ * Make one voice's measure exactly as long as the meter: note ends move to the
+ * nearest 32nd and the last one to the bar line. No note is removed (lyrics
+ * follow the notes in order), only rests; a tuplet that keeps its length stays
+ * a tuplet. For a measure a scan misread (4⅓ beats, a third-of-a-beat rest), so
+ * the rest of the part lines up again. `measure` counts from 1. Null if the
+ * measure already fits.
+ */
+export function fitMeasureLength(env: Env, voice: number, measure: number): Edit | null {
+  const { parsed, ctx } = env;
+  if (!parsed.score.voices[voice]) return null;
+  const toks = voiceTokens(parsed, voice, ctx).filter(
+    (t) => t.measure === measure - 1 && (isMusic(t) || t.kind === 'tuplet'),
+  );
+  // A tuplet marker and the notes it spans move as one block.
+  type Block = { marker?: VTok; notes: VTok[] };
+  const blocks: Block[] = [];
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.kind === 'tuplet') {
+      const notes = toks.slice(i + 1, i + 1 + (t.p ?? 3)).filter(isMusic);
+      blocks.push({ marker: t, notes });
+      i += notes.length;
+    } else blocks.push({ notes: [t] });
+  }
+  const notes = blocks.filter((b) => b.notes.length);
+  if (!notes.length) return null;
+  const len = (b: Block) => b.notes.reduce((s, t) => s + t.dur, 0);
+  const target = ctx.meter;
+  const total = notes.reduce((s, b) => s + len(b), 0);
+  const plain = (b: Block) => (b.marker ? plainLen(len(b)) : plainLen(b.notes[0].dur));
+  if (Math.abs(total - target) < 1e-6 && notes.every(plain)) return null;
+
+  const GRID = 32; // per whole note: 32nd notes
+  const edits: { from: number; to: number; text: string }[] = [];
+  let at = 0;
+  let end = 0;
+  notes.forEach((b, k) => {
+    end += len(b);
+    const last = k === notes.length - 1;
+    const to = last ? target : Math.min(target, Math.max(at, Math.round(end * GRID) / GRID));
+    const room = to - at;
+    if (b.marker && Math.abs(room - len(b)) < 1e-6) {
+      at = to;
+      return; // the tuplet fits as it is
+    }
+    if (b.marker) edits.push({ from: b.marker.abs, to: b.marker.absEnd, text: '' });
+    // Share the room on the grid: notes keep at least a 32nd, rests may vanish.
+    const pitched = b.notes.filter((t) => t.kind !== 'rest').length;
+    let left = Math.max(room, pitched / GRID);
+    b.notes.forEach((t, j) => {
+      const rest = t.kind === 'rest';
+      const share = Math.floor((left / (b.notes.length - j)) * GRID) / GRID;
+      const d = j === b.notes.length - 1 ? left : rest ? Math.min(share, left) : Math.max(1 / GRID, share);
+      if (rest && d < 1e-6) {
+        edits.push({ from: t.abs, to: t.absEnd, text: '' });
+        return;
+      }
+      if (Math.abs(d - t.dur) > 1e-9 || b.marker) edits.push({ from: t.abs, to: t.absEnd, text: withLen(t, d, ctx.unit) });
+      left -= d;
+    });
+    at = to;
+  });
+  if (!edits.length) return null;
+  let src = env.src;
+  for (const e of edits.sort((a, b) => b.from - a.from)) src = splice(src, e.from, e.to, e.text);
+  return { src, sel: null };
+}

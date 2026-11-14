@@ -1765,6 +1765,12 @@ button.icon.follow.on {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
+/* A reminder with a fix next to it. */
+.notes-list .note-item .note-fix {
+  margin: 2px 0 6px;
+  padding: 3px 10px;
+  font-size: 13px;
+}
 /* The notes a reminder is about, flashing after the score scrolls there. */
 .score .legato-flash,
 .score .legato-flash path {

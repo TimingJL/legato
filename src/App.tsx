@@ -36,6 +36,7 @@ import { formatExpiry, type ShareExpiry } from './legato/shareExpiry';
 import { ShareMenu } from './components/ShareMenu';
 import { QrDialog } from './components/QrDialog';
 import { notePlace } from './legato/notePlace';
+import { checkScore } from './legato/validate';
 import { MoreMenu } from './components/MoreMenu';
 import { ScoreToolsMenu } from './components/ScoreToolsMenu';
 import './components/SettingsTabs.css';
@@ -227,6 +228,21 @@ function headerNotes(src: string): string[] {
   }
   return notes;
 }
+
+/** The text without one of the leading `//` reminder lines (matched by its text). */
+function dropHeaderNote(src: string, keep: (text: string) => boolean): string {
+  const lines = src.split('\n');
+  let i = 0;
+  while (i < lines.length && !lines[i].trim()) i++;
+  const out = lines.slice(0, i);
+  for (; i < lines.length && lines[i].trim().startsWith('//'); i++) {
+    if (keep(lines[i].trim().replace(/^\/\/\s*/, '').trim())) out.push(lines[i]);
+  }
+  return [...out, ...lines.slice(i)].join('\n');
+}
+
+/** A reminder that a measure has the wrong number of beats (it can be fixed in place). */
+const isBeatNote = (text: string) => /第\s*\d+\s*小節是\s*[\d.]+\s*拍|has [\d.]+ beats/.test(text);
 
 /** The text without the leading `//` lines that `headerNotes` reads. */
 function dropHeaderNotes(src: string): string {
@@ -1178,7 +1194,7 @@ export default function App() {
    * A reminder points at measures (and maybe parts): select those measures, as
    * a range ready to loop, scroll there, and flash the notes it is about.
    */
-  const goToNote = (text: string) => {
+  const goToNote = (text: string, delay = 60) => {
     const place = notePlace(text, score.voices.map((v) => v.name));
     if (!place) return;
     const from = Math.min(place.from, starts.length - 1);
@@ -1208,7 +1224,30 @@ export default function App() {
       void (lit[0] as SVGElement).getBoundingClientRect(); // restart the animation
       lit.forEach((el) => el.classList.add('legato-flash'));
       window.setTimeout(() => lit.forEach((el) => el.classList.remove('legato-flash')), 2600);
-    }, 60);
+    }, delay);
+  };
+
+  /** "Measure 116 has 4⅓ beats": reshape that measure to fit, drop the reminder, and show it. */
+  const fixNote = (text: string) => {
+    const place = notePlace(text, score.voices.map((v) => v.name));
+    const voice = place?.voices[0];
+    if (!place || voice === undefined) return;
+    const edit = E.fitMeasureLength(env, voice, place.from);
+    if (!edit) {
+      setToast(tr("這一小節的拍數已經對了"));
+      return;
+    }
+    // Drop this reminder, and the parser's own warnings the fix made go away.
+    const still = new Set(checkScore(edit.src).map((i) => i.message));
+    const next = dropHeaderNote(edit.src, (line) => line !== text && (!/^Music Line:/.test(line) || still.has(line)));
+    apply({ src: next, sel: null });
+    setToast(
+      tr("已把 {voice} 第 {measure} 小節調整成剛好一小節，請對照原譜（按 ⌘Z / Ctrl+Z 可以復原）", {
+        voice: score.voices[voice].name,
+        measure: place.from,
+      }),
+    );
+    goToNote(text, 400);
   };
 
   const cutMeasures = () => {
@@ -3614,10 +3653,19 @@ export default function App() {
               <ul className="notes-list">
                 {notes.map((n) =>
                   notePlace(n, score.voices.map((v) => v.name)) ? (
-                    <li key={`n:${n}`}>
+                    <li key={`n:${n}`} className="note-item">
                       <button className="note-link" onClick={() => goToNote(n)} title={tr("捲到譜上這個地方")}>
                         {n}
                       </button>
+                      {isBeatNote(n) && (
+                        <button
+                          className="note-fix"
+                          onClick={() => fixNote(n)}
+                          title={tr("把這一小節的節奏調整成剛好一小節，後面的小節就會對齊")}
+                        >
+                          {tr("調整成剛好一小節")}
+                        </button>
+                      )}
                     </li>
                   ) : (
                     <li key={`n:${n}`}>{n}</li>

@@ -646,4 +646,9 @@ export const en: Record<string, string> = {
   "第 {p0} 小節其他聲部都在唱，這一部卻是休止符，可能漏讀了音符": "Measure {p0}: the other parts sing here but this one rests; a note may have been missed",
   "第 {p0} 小節一個音唱「{p1}」兩個字，可能漏讀了一個音符": "Measure {p0}: one note sings two characters “{p1}”; a note may have been missed",
   "// 自動修正：第 {measure} 小節 {names}：節奏辨識不完整，已調整成剛好一小節，請對照原譜": "// Auto-fixed: measure {measure}, {names}: rhythm not fully recognized, adjusted to fill exactly one measure. Check it against the original",
+  "這一小節的拍數已經對了": "This measure already has the right number of beats",
+  "已把 {voice} 第 {measure} 小節調整成剛好一小節，請對照原譜（按 ⌘Z / Ctrl+Z 可以復原）": "Adjusted {voice}, measure {measure} to fill exactly one measure. Check it against the original (⌘Z / Ctrl+Z to undo)",
+  "把這一小節的節奏調整成剛好一小節，後面的小節就會對齊": "Fit this measure’s rhythm to exactly one measure so the measures after it line up",
+  "調整成剛好一小節": "Fit to one measure",
+  "捲到譜上這個地方": "Go to this place in the score",
 };
