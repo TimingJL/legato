@@ -37,6 +37,7 @@ import { ShareMenu } from './components/ShareMenu';
 import { QrDialog } from './components/QrDialog';
 import { notePlace } from './legato/notePlace';
 import { checkScore } from './legato/validate';
+import { recheck } from './legato/recheck';
 import { MoreMenu } from './components/MoreMenu';
 import { ScoreToolsMenu } from './components/ScoreToolsMenu';
 import './components/SettingsTabs.css';
@@ -1270,6 +1271,23 @@ export default function App() {
     setNotesOpen(false);
     setToast(
       tr("已把 {n} 個拍數不對的小節調整成剛好一小節，請對照原譜（按 ⌘Z / Ctrl+Z 可以復原）", { n: done.size }),
+    );
+  };
+
+  /** Apply the import rules again to this score as it is (no re-import), as one undoable change. */
+  const recheckScore = () => {
+    const r = recheck(src);
+    setNotesOpen(false);
+    const fixed = [
+      r.measures ? tr("{n} 個小節的拍數", { n: r.measures }) : '',
+      r.dynamics ? tr("{n} 個重複的記號", { n: r.dynamics }) : '',
+      r.hairpins ? tr("{n} 個漸強漸弱", { n: r.hairpins }) : '',
+    ].filter(Boolean);
+    if (r.src !== src) apply({ src: r.src, sel: null });
+    setToast(
+      (fixed.length ? tr("已修正 {list}", { list: fixed.join('、') }) : tr("沒有可以自動修正的地方")) +
+        (r.left ? tr("；還有 {n} 個地方要對照原譜，列在提醒裡", { n: r.left }) : tr("；沒有其他提醒了")) +
+        (r.src !== src ? tr("（按 ⌘Z / Ctrl+Z 可以復原）") : ''),
     );
   };
 
@@ -3787,6 +3805,9 @@ export default function App() {
           {notes.length > 0 && (
             <footer className="modal-foot">
               <span />
+              <button onClick={recheckScore} title={tr("用最新的規則重新檢查這份譜：能自動修正的會修好，其他的重新列出來")}>
+                {tr("↻ 重新檢查並修正")}
+              </button>
               {notes.filter(isBeatNote).length > 1 && (
                 <button
                   className="primary"
