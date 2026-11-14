@@ -480,11 +480,19 @@ function lyricLineAt(src: string, musicStart: number): { start: number; end: num
   return { start, end };
 }
 
-function lyricIndex(music: string, tokenStart: number): number {
+/**
+ * Which syllable of the lyric line goes with the token starting at `tokenStart`.
+ * Counted the way abcjs places them on the staff: each note or chord takes the
+ * next syllable, and a rest takes the next one too when it is a hold (`_`) or a
+ * skip (`*`) — otherwise a `_` before a rest would put every later syllable one
+ * note off from what the staff shows.
+ */
+function lyricIndex(music: string, tokenStart: number, syls: Syllable[] = []): number {
   let n = 0;
   for (const t of tokenize(music)) {
     if (t.start >= tokenStart) break;
     if (sings(t)) n++;
+    else if (t.kind === 'rest' && (syls[n]?.kind === 'hold' || syls[n]?.kind === 'skip')) n++;
   }
   return n;
 }
@@ -554,9 +562,9 @@ export function lyricOf(env: Env, sel: Sel | null): LyricSlot | null {
   const f = find(env, sel);
   if (!f || !sings(f.t)) return null;
   const music = env.src.slice(f.t.lineStart, lineEndAt(env.src, f.t.lineStart));
-  const index = lyricIndex(music, f.t.abs - f.t.lineStart);
   const line = lyricLineAt(env.src, f.t.lineStart);
-  const syl = line ? parseSyllables(lyricBody(env.src, line))[index] : undefined;
+  const syls = line ? parseSyllables(lyricBody(env.src, line)) : [];
+  const syl = syls[lyricIndex(music, f.t.abs - f.t.lineStart, syls)];
   if (!syl || syl.kind === 'skip') return { text: '', held: false };
   if (syl.kind === 'hold') return { text: '', held: true };
   return { text: syl.text, held: false };
@@ -568,11 +576,11 @@ export function setLyric(env: Env, sel: Sel, raw: string): Edit | null {
   if (!f || !sings(f.t)) return null;
   const musicEnd = lineEndAt(env.src, f.t.lineStart);
   const music = env.src.slice(f.t.lineStart, musicEnd);
-  const index = lyricIndex(music, f.t.abs - f.t.lineStart);
   const count = tokenize(music).filter(sings).length;
   const typed = raw.trim().replace(/\s+/g, '');
   const line = lyricLineAt(env.src, f.t.lineStart);
   const syls = line ? parseSyllables(lyricBody(env.src, line)) : Array.from({ length: count }, skipSyl);
+  const index = lyricIndex(music, f.t.abs - f.t.lineStart, syls);
   while (syls.length < Math.max(count, index + 1)) syls.push(skipSyl());
   const current = syls[index] ?? skipSyl();
   let next: Syllable;

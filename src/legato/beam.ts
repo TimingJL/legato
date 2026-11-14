@@ -100,10 +100,21 @@ export function beamVoice(lines: string[], meter: string, unitStr: string): stri
     let space = '';
     // The beam group the previous note belongs to, if it touches the next token.
     let group: { start: number; beamable: boolean } | null = null;
+    // Slur starts waiting to go in front of the next note: a slur says legato,
+    // not where beams break, so it must not split a beam group.
+    let opens = '';
     for (const t of tokenize(line)) {
       const text = t.kind === 'chord' ? chordText(line, t) : line.slice(t.start, t.end);
       if (t.kind === 'space') {
         space += text;
+        continue;
+      }
+      if (t.kind === 'other' && text === '(') {
+        opens += text;
+        continue;
+      }
+      if (t.kind === 'other' && text === ')' && group) {
+        out += text; // closes on the note before it, beam untouched
         continue;
       }
       if (t.kind === 'note' || t.kind === 'rest' || t.kind === 'chord') {
@@ -124,9 +135,15 @@ export function beamVoice(lines: string[], meter: string, unitStr: string): stri
         } else {
           group = { start, beamable };
         }
-        out += sep + text;
+        out += sep + opens + text;
+        opens = '';
         pos = end;
       } else {
+        if (opens) {
+          out += (space || '') + opens;
+          space = '';
+          opens = '';
+        }
         if (t.kind === 'bar') pos = 0;
         if (t.kind === 'tuplet') {
           tupletLeft = t.p ?? 3;
@@ -142,6 +159,6 @@ export function beamVoice(lines: string[], meter: string, unitStr: string): stri
       }
       space = '';
     }
-    return out + space;
+    return out + space + opens;
   });
 }
