@@ -1745,6 +1745,40 @@ button.icon.follow.on {
 .notes-list .error {
   color: var(--danger);
 }
+/* A reminder that points at measures: click to go there. */
+.notes-list .note-link {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.notes-list .note-link:hover,
+.notes-list .note-link:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+/* The notes a reminder is about, flashing after the score scrolls there. */
+.score .legato-flash,
+.score .legato-flash path {
+  animation: legato-flash 0.65s ease-in-out 4;
+}
+@keyframes legato-flash {
+  0%,
+  100% {
+    fill: currentColor;
+  }
+  50% {
+    fill: var(--danger);
+  }
+}
 .toast.with-action {
   display: flex;
   align-items: center;

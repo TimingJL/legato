@@ -35,6 +35,7 @@ import {
 import { formatExpiry, type ShareExpiry } from './legato/shareExpiry';
 import { ShareMenu } from './components/ShareMenu';
 import { QrDialog } from './components/QrDialog';
+import { notePlace } from './legato/notePlace';
 import { MoreMenu } from './components/MoreMenu';
 import { ScoreToolsMenu } from './components/ScoreToolsMenu';
 import './components/SettingsTabs.css';
@@ -815,8 +816,13 @@ export default function App() {
 
   // Bring the lit notes into view. `onlyIfNeeded`: leave the view alone while they
   // are comfortably visible (used while following, so the page doesn't jitter).
-  const scrollToPlaying = useCallback((onlyIfNeeded: boolean) => {
-    const els = [...highlighted.current.values()].flat().filter((e) => e.isConnected);
+  const scrollToPlaying = useCallback(
+    (onlyIfNeeded: boolean) =>
+      scrollToEls([...highlighted.current.values()].flat().filter((e) => e.isConnected), onlyIfNeeded),
+    [],
+  );
+  /** Bring these score elements into view (the pane, or the page on phones). */
+  const scrollToEls = (els: Element[], onlyIfNeeded: boolean) => {
     const pane = scoreRef.current?.closest<HTMLElement>('.score-pane');
     if (!els.length || !pane) return false;
     const rs = els.map((e) => e.getBoundingClientRect());
@@ -842,7 +848,7 @@ export default function App() {
       if (dx) pane.scrollBy({ left: dx, behavior: 'smooth' });
     }
     return true;
-  }, []);
+  };
 
   // Stop the sound and the highlighting; keeps the paused position.
   // `keepLit` leaves the current notes lit, to show where playback paused.
@@ -1166,6 +1172,43 @@ export default function App() {
   const clearSelection = () => {
     setRange(null);
     setExtendNext(false);
+  };
+
+  /**
+   * A reminder points at measures (and maybe parts): select those measures, as
+   * a range ready to loop, scroll there, and flash the notes it is about.
+   */
+  const goToNote = (text: string) => {
+    const place = notePlace(text, score.voices.map((v) => v.name));
+    if (!place) return;
+    const from = Math.min(place.from, starts.length - 1);
+    const to = Math.min(Math.max(place.to, from), starts.length - 1);
+    setNotesOpen(false);
+    setCaret(null);
+    setExtendNext(false);
+    setRange({ from, to });
+    loopRef.current = { ...loopRef.current, rangeWhole: { from: starts[from - 1], to: starts[to] } };
+    // After the dialog closes and the range is drawn.
+    window.setTimeout(() => {
+      const svg = scoreRef.current?.querySelector('svg');
+      if (!svg) return;
+      const listed = partVoicesRef.current;
+      const shown = (vi: number) => (listed ? listed.indexOf(vi) : vi);
+      const staffs = place.voices.map(shown).filter((v) => v >= 0);
+      const inRange = (el: Element) => {
+        const mm = Number(el.getAttribute('class')?.match(/(?:^|\s)abcjs-mm(\d+)/)?.[1] ?? -1) + 1;
+        return mm >= from && mm <= to;
+      };
+      const all = [...svg.querySelectorAll('.abcjs-note, .abcjs-rest')].filter(inRange);
+      const named = all.filter((el) => staffs.some((v) => el.classList.contains(`abcjs-v${v}`)));
+      const lit = named.length ? named : all;
+      if (!lit.length) return;
+      scrollToEls(lit, false);
+      lit.forEach((el) => el.classList.remove('legato-flash'));
+      void (lit[0] as SVGElement).getBoundingClientRect(); // restart the animation
+      lit.forEach((el) => el.classList.add('legato-flash'));
+      window.setTimeout(() => lit.forEach((el) => el.classList.remove('legato-flash')), 2600);
+    }, 60);
   };
 
   const cutMeasures = () => {
@@ -2591,7 +2634,10 @@ export default function App() {
               <>
                 <span className="sep">·</span>
                 <span>
-                  {tr("第 {from}–{to} 小節", { from: activeRange.from, to: activeRange.to })}{loopRange ? ' 🔁' : ''}
+                  {activeRange.from === activeRange.to
+                    ? tr("第 {from} 小節", { from: activeRange.from })
+                    : tr("第 {from}–{to} 小節", { from: activeRange.from, to: activeRange.to })}
+                  {loopRange ? ' 🔁' : ''}
                 </span>
               </>
             )}
@@ -3566,9 +3612,17 @@ export default function App() {
           <div className="modal-body">
             {warnCount ? (
               <ul className="notes-list">
-                {notes.map((n) => (
-                  <li key={`n:${n}`}>{n}</li>
-                ))}
+                {notes.map((n) =>
+                  notePlace(n, score.voices.map((v) => v.name)) ? (
+                    <li key={`n:${n}`}>
+                      <button className="note-link" onClick={() => goToNote(n)} title={tr("捲到譜上這個地方")}>
+                        {n}
+                      </button>
+                    </li>
+                  ) : (
+                    <li key={`n:${n}`}>{n}</li>
+                  ),
+                )}
                 {parsed.errors.map((e) => (
                   <li key={`e:${e}`} className="error">
                     {e}
