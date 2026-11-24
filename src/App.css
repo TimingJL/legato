@@ -120,6 +120,25 @@ button.chip.on {
 .chip .sep {
   color: var(--muted);
 }
+.chip .chip-more {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+/* Tempo and key, left of the score's buttons. Just shown, not a button. */
+.score-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 16px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink);
+  min-width: 0;
+}
+.score-info .sep {
+  color: var(--muted);
+}
 .chip-group {
   display: flex;
   border: 1px solid var(--line);
@@ -137,6 +156,32 @@ button.chip.on {
 }
 .chip-group button + button {
   border-left: 1px solid var(--line);
+}
+/* Buttons that touch, sharing one outline (undo · redo · import, sound switches). */
+.btn-group {
+  display: flex;
+  flex-shrink: 0;
+}
+.btn-group > button {
+  border-radius: 0;
+}
+.btn-group > button + button {
+  margin-left: -1px;
+}
+.btn-group > button:first-child {
+  border-radius: 8px 0 0 8px;
+}
+.btn-group > button:last-child {
+  border-radius: 0 8px 8px 0;
+}
+.btn-group > button:only-child {
+  border-radius: 8px;
+}
+/* Bring the hovered or switched-on button's coloured edge to the front. */
+.btn-group > button:hover:not(:disabled),
+.btn-group > button.on {
+  position: relative;
+  z-index: 1;
 }
 .chip-group button.on {
   background: var(--accent-soft);
@@ -1915,7 +1960,21 @@ button.icon.follow.on {
   flex-shrink: 0;
   margin-right: 4px;
 }
-.tb-lyric span {
+/* Several lyric lines: stacked, one field per line, like the lines under the staff. */
+.tb-lyric.many {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.tb-lyric-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tb-lyric.many .tb-lyric-line > span {
+  min-width: 3.6em;
+}
+.tb-lyric-line > span {
   font-size: 12px;
   font-weight: 650;
 }
@@ -2574,4 +2633,87 @@ a.contact:hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* The box over the selected note while editing (octave, sharp/flat, lyrics). */
+.score {
+  position: relative;
+}
+.note-pop {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  max-width: calc(100% - 8px);
+  box-sizing: border-box;
+  user-select: auto;
+  -webkit-user-select: auto;
+}
+.note-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.note-pop-row button {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.note-pop-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: var(--line);
+}
+/* One row per lyric line, in the order they sit under the staff. */
+.note-pop-lyrics {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.note-pop-title {
+  font-size: 12px;
+  font-weight: 650;
+}
+.note-pop .tb-lyric-line {
+  gap: 2px;
+}
+.note-pop .tb-lyric-line > span {
+  min-width: 3.8em;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.note-pop input {
+  width: 9em;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.note-pop input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.note-pop-lyrics button {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  background: transparent;
+}
+.note-pop-lyrics button:disabled {
+  opacity: 0.35;
+  cursor: default;
 }

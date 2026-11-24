@@ -1397,12 +1397,18 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
       if (v.hasLyrics) {
         const chunk = v.lyrics.slice(i, i + MEASURES_PER_LINE);
         const verseCount = Math.max(0, ...chunk.map((verses) => verses.length));
+        const lines: string[][] = [];
         for (let vno = 0; vno < verseCount; vno++) {
           const syl = chunk.flatMap((verses) => verses[vno] ?? (verses[0] ?? []).map(() => '*'));
-          // Drop trailing placeholders; keep the line only if it has words.
+          // Drop trailing placeholders.
           while (syl.length && (syl[syl.length - 1] === '*' || syl[syl.length - 1] === '_')) syl.pop();
-          if (syl.some((s) => s !== '*' && s !== '_')) out.push(`> ${syl.join(' ')}`);
+          lines.push(syl);
         }
+        // Empty lines at the bottom go. An empty line above a used one stays (as
+        // `*`), or verse 3 (say, the English) would move up into verse 2's row.
+        const sung = (syl: string[]) => syl.some((s) => s !== '*' && s !== '_');
+        while (lines.length && !sung(lines[lines.length - 1])) lines.pop();
+        for (const syl of lines) out.push(`> ${syl.length ? syl.join(' ') : '*'}`);
       }
     }
   }

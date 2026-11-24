@@ -19,6 +19,7 @@ import { DEFAULT_INSTRUMENT, findInstrument } from './instruments';
 import { findTransposition } from './transpositions';
 import { isDrums, percmapDirectives } from './drums';
 import { beamVoice } from './beam';
+import { tokenize } from './tokens';
 import { t as tr } from '../i18n';
 
 
@@ -184,6 +185,9 @@ export function parseLegato(src: string, opts: RenderOptions = {}): ParseResult 
 
     const voice: Voice = current;
     if (line.startsWith('>')) {
+      // A second (third…) lyric line: the one above must reach the last note,
+      // or abcjs carries this line's first words into the line above's empty spots.
+      padLyricAbove(voice.lines);
       voice.lines.push(`w: ${line.slice(1).trim()}`);
       voice.sources?.push(-1);
     } else {
@@ -430,4 +434,29 @@ export function duplicateVoice(src: string, index: number, name: string): string
   const before = lines.slice(0, from + block.length);
   const after = lines.slice(from + block.length);
   return [...before, '', ...copy, ...after].join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+/** Syllable slots in a lyric line, counted the way abcjs splits it; null when it jumps bars with `|`. */
+function lyricSlots(body: string): number | null {
+  const plain = body.replace(/\\[-_*~|]/g, 'x');
+  if (plain.includes('|')) return null;
+  return (plain.match(/[^\s\-_*]+/g)?.length ?? 0) + (plain.match(/[_*]/g)?.length ?? 0);
+}
+
+/**
+ * When a lyric line follows another one, pad the one above with `*` up to the
+ * number of notes on its music line. Without this a short line 2 (Korean, say)
+ * pulls the first words of line 3 into its empty spots.
+ */
+function padLyricAbove(lines: string[]) {
+  const above = lines.length - 1;
+  if (above < 0 || !lines[above].startsWith('w:')) return;
+  let music = above;
+  while (music >= 0 && lines[music].startsWith('w:')) music--;
+  if (music < 0) return;
+  const notes = tokenize(lines[music]).filter((t) => t.kind === 'note' || t.kind === 'chord').length;
+  const body = lines[above].slice(2).trim();
+  const have = lyricSlots(body);
+  if (have === null || have >= notes) return;
+  lines[above] = `w: ${[body, ...Array.from({ length: notes - have }, () => '*')].filter(Boolean).join(' ')}`;
 }

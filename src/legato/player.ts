@@ -87,7 +87,12 @@ interface ScheduleOptions {
   fromWhole?: number;
   /** Stop here (whole notes); defaults to the end of the piece. */
   toWhole?: number;
+  /** Ignore pp/ff/fp…: every note at one even loudness. */
+  evenDynamics?: boolean;
 }
+
+/** Loudness used for every note when dynamics are evened out (about mf). */
+const EVEN_VELOCITY = 85;
 
 export class Player {
   private ctx: BaseAudioContext | null;
@@ -270,7 +275,7 @@ export class Player {
           pitch: Number(e.pitch),
           start: Number(e.start),
           duration: Number(e.duration),
-          volume: Number(e.volume),
+          volume: opts.evenDynamics ? EVEN_VELOCITY : Number(e.volume),
         })),
     );
 

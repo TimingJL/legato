@@ -99,3 +99,12 @@ export const ChevronIcon = ({ dir }: { dir: 'up' | 'down' }) => (
     <path d={dir === 'down' ? 'M6 9l6 6 6-6' : 'M6 15l6-6 6 6'} />
   </svg>
 );
+
+/** Mixer sliders: the practice settings (tempo, key, part volumes). */
+export const SlidersIcon = () => (
+  <svg {...base}>
+    <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+    <circle cx="16" cy="7" r="2" />
+    <circle cx="10" cy="17" r="2" />
+  </svg>
+);

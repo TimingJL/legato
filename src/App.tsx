@@ -17,6 +17,7 @@ import {
   SpinnerIcon,
   StopIcon,
   SunIcon,
+  SlidersIcon,
 } from './components/Icons';
 import { findInstrument, instrumentGroups } from './legato/instruments';
 import { Player, type VoiceMix } from './legato/player';
@@ -84,6 +85,7 @@ import {
 import { centerLyrics, closestLyric, drawOverlay } from './legato/overlay';
 import { applyTheme, effectiveTheme, loadTheme, systemPrefersDark, type ThemeChoice } from './legato/theme';
 import { LibraryDrawer } from './components/LibraryDrawer';
+import { NotePopover } from './components/NotePopover';
 import { EditToolbar, DURATIONS } from './components/EditToolbar';
 import { PianoKeys } from './components/PianoKeys';
 import { ScoreInfoDialog } from './components/ScoreInfoDialog';
@@ -366,6 +368,19 @@ export default function App() {
   const [clickOn, setClickOn] = useState(() => localStorage.getItem('legato:metronome') === '1');
   // Clicking a note sounds it. On unless it was turned off. Editing and reading share this.
   const [hearClick, setHearClick] = useState(() => localStorage.getItem('legato:hearClick') !== '0');
+  // Plays every note at one loudness, ignoring pp/ff/fp. Remembered.
+  const [evenDynamics, setEvenDynamicsState] = useState(() => localStorage.getItem('legato:evenDynamics') === '1');
+  // Set when the switch is flipped, so a change mid-playback restarts from the same spot.
+  const dynamicsSwitched = useRef(false);
+  const setEvenDynamics = (next: boolean) => {
+    dynamicsSwitched.current = true;
+    setEvenDynamicsState(next);
+    try {
+      localStorage.setItem('legato:evenDynamics', next ? '1' : '0');
+    } catch {
+      /* storage unavailable */
+    }
+  };
   const setHear = (next: boolean) => {
     setHearClick(next);
     try {
@@ -449,6 +464,13 @@ export default function App() {
   const noteHist = () => setHist((n) => n + 1);
 
   const scoreRef = useRef<HTMLDivElement>(null);
+  const scoreWrapRef = useRef<HTMLDivElement>(null);
+  // The selected note's drawn parts, for the box that floats over it while editing.
+  const [selEls, setSelElsState] = useState<Element[]>([]);
+  // The marking effect runs on every render: only store a list that changed, or it would never settle.
+  const setSelEls = useCallback((next: Element[]) => {
+    setSelElsState((prev) => (prev.length === next.length && prev.every((x, i) => x === next[i]) ? prev : next));
+  }, []);
   // The tune that is on screen right now. Effects that run in the same commit as a
   // re-render must use this, not the `tune` state (which still holds the old one).
   const tuneRef = useRef<TuneObject | null>(null);
@@ -1069,6 +1091,7 @@ export default function App() {
           writtenOffsets: sheet.offsets,
           fromWhole: from,
           toWhole: to,
+          evenDynamics,
           onEnd: () => {
             const { rangeWhole: cur, loop } = loopRef.current;
             if (loop && cur && to !== undefined) {
@@ -1142,7 +1165,7 @@ export default function App() {
       const fromSeconds = (from * 240) / qpm;
       window.setTimeout(() => timing.start(fromSeconds, 'seconds'), player().leadIn() * 1000);
     },
-    [tune, heardMix, bpm, score.meter, score.transpose, sheet.offsets, starts, halt, scrollToPlaying],
+    [tune, heardMix, bpm, score.meter, score.transpose, sheet.offsets, starts, halt, scrollToPlaying, evenDynamics],
   );
 
   // Scrolling the score by hand stops following. Looking around before play
@@ -1159,6 +1182,14 @@ export default function App() {
   }, [follow, playing]);
   const playRef = useRef(play);
   playRef.current = play;
+
+  // Switching dynamics while playing: carry on from the same spot with the new loudness.
+  useEffect(() => {
+    if (!dynamicsSwitched.current) return;
+    dynamicsSwitched.current = false;
+    if (playing) void playRef.current(playerRef.current?.position() ?? 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [evenDynamics]);
 
   const pause = () => {
     const pos = playerRef.current?.position() ?? 0;
@@ -1420,7 +1451,7 @@ export default function App() {
       if (e.button !== 0 || e.shiftKey) return;
       const t = e.target as Element | null;
       if (!t || !pane.contains(t)) return;
-      if (t.closest('button, a, input, select, textarea, .score-bar, .zoom, .abcjs-voice-name')) return;
+      if (t.closest('button, a, input, select, textarea, .score-bar, .zoom, .abcjs-voice-name, .note-pop')) return;
       const box = pane.getBoundingClientRect();
       if (e.clientX > box.left + pane.clientWidth || e.clientY > box.top + pane.clientHeight) return;
       const command = e.metaKey || e.ctrlKey;
@@ -1511,13 +1542,43 @@ export default function App() {
       } else {
         let from = Infinity;
         let to = -Infinity;
+        const byLine = new Map<number, { min: number; max: number }>();
+        // A measure counts when something of it has its middle inside the box.
+        // Only grazing an edge does not: the parts the line above hangs down
+        // (low notes, lyrics) would pull in measures from that line. Bar lines and
+        // bar numbers are skipped: abcjs files the line and the number at the
+        // start of measure 10 under measure 9.
+        const centred = (el: SVGGraphicsElement) => {
+          const b = el.getBoundingClientRect();
+          if (!b.width && !b.height) return false;
+          const cx = (b.left + b.right) / 2;
+          const cy = (b.top + b.bottom) / 2;
+          return cx >= x1 && cx <= x2 && cy >= y1 && cy <= y2;
+        };
         for (const el of root.querySelectorAll<SVGGraphicsElement>('[class*="abcjs-mm"]')) {
-          if (!hits(el)) continue;
-          const m = el.getAttribute('class')?.match(/(?:^|\s)abcjs-mm(\d+)/);
+          if (el.matches('.abcjs-bar, .abcjs-bar-number')) continue;
+          if (!centred(el)) continue;
+          const cls = el.getAttribute('class') ?? '';
+          const m = cls.match(/(?:^|\s)abcjs-mm(\d+)/);
           if (!m) continue;
           const n = Number(m[1]) + 1;
           from = Math.min(from, n);
           to = Math.max(to, n);
+          const line = Number(cls.match(/(?:^|\s)abcjs-l(\d+)/)?.[1] ?? 0);
+          const span = byLine.get(line) ?? { min: n, max: n };
+          byLine.set(line, { min: Math.min(span.min, n), max: Math.max(span.max, n) });
+        }
+        // Across several lines, read it like text: from the measure where the drag
+        // started (on the top line) to where it ended (on the bottom line), not the
+        // column the box happens to cover.
+        if (byLine.size > 1) {
+          const lines = [...byLine.keys()].sort((a, b) => a - b);
+          const top = byLine.get(lines[0])!;
+          const bottom = byLine.get(lines[lines.length - 1])!;
+          const upper = start.y <= e.clientY ? start : { x: e.clientX, y: e.clientY };
+          const lower = upper === start ? { x: e.clientX, y: e.clientY } : start;
+          from = upper.x <= lower.x ? top.min : top.max;
+          to = lower.x >= upper.x ? bottom.max : bottom.min;
         }
         if (from <= to) {
           root.querySelectorAll('[selectable][transform]').forEach((x) => x.removeAttribute('transform'));
@@ -1684,6 +1745,13 @@ export default function App() {
       if (r?.sel) setPending(r.sel);
     },
     semitone: (dir: 1 | -1) => {
+      if (pickedLive.length) {
+        const r = E.shiftSemitones(ev, pickedLive, dir);
+        if (!r) return;
+        apply({ src: r.src, sel: null }, r.sels[0] ?? false);
+        setPicked(r.sels);
+        return;
+      }
       if (!curSel) return;
       if (!selDrums) return apply(E.semitone(ev, curSel, dir), true);
       // Drum parts: ↑↓ switch to the next / previous drum of the kit.
@@ -1870,19 +1938,31 @@ export default function App() {
       .forEach((el) => el.classList.remove('legato-editsel', 'legato-pending', 'legato-editafter'));
     const shown = tuneRef.current;
     if (pickedLive.length && shown) {
+      const all: Element[] = [];
       for (const s of pickedLive) {
         const c = E.srcToAbc(sheet.lineMap, s.at);
         if (c === null) continue;
         const el = shown.getElementFromChar(c) as unknown as { abselem?: { elemset?: SVGElement[] } } | null;
-        for (const x of el?.abselem?.elemset ?? []) x.classList.add('legato-editsel');
+        for (const x of el?.abselem?.elemset ?? []) {
+          x.classList.add('legato-editsel');
+          all.push(x);
+        }
       }
+      setSelEls(all);
       return;
     }
-    if (!editing || !curSel || !shown) return;
+    if (!editing || !curSel || !shown) {
+      setSelEls([]);
+      return;
+    }
     const c = E.srcToAbc(sheet.lineMap, curSel.at);
-    if (c === null) return;
+    if (c === null) {
+      setSelEls([]);
+      return;
+    }
     const el = shown.getElementFromChar(c) as unknown as { abselem?: { elemset?: SVGElement[] } } | null;
     const set = el?.abselem?.elemset ?? [];
+    setSelEls(curSel.after ? [] : set);
     const isPending = pending?.voice === curSel.voice && pending.at === curSel.at;
     const cls = isPending ? 'legato-pending' : curSel.after ? 'legato-editafter' : 'legato-editsel';
     set.forEach((x) => x.classList.add(cls));
@@ -2039,6 +2119,14 @@ export default function App() {
     }
     if (editing && editKey(e)) {
       e.preventDefault();
+      return;
+    }
+    // Several notes picked (⌘/Ctrl-drag), outside edit mode too: ↑↓ a semitone, with ⌘/Ctrl an octave.
+    if (!editing && pickedLive.length && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey) {
+      e.preventDefault();
+      const dir = e.key === 'ArrowUp' ? 1 : -1;
+      if (mod) edit.octave(dir);
+      else edit.semitone(dir);
       return;
     }
     if ((e.key === 'Backspace' || e.key === 'Delete') && activeRange && !editing) {
@@ -2729,11 +2817,10 @@ export default function App() {
               pickSettingsTab('practice');
               setSettingsOpen(true);
             }}
-            title={tr("播放與聲部設定")}
+            title={tr("調整速度、調性、各聲部音量")}
           >
-            <span>♩ = {bpm}</span>
-            <span className="sep">·</span>
-            <span>{currentKeyName}</span>
+            <SlidersIcon />
+            <span>{tr("練習設定")}</span>
             {activeRange && (
               <>
                 <span className="sep">·</span>
@@ -2745,6 +2832,7 @@ export default function App() {
                 </span>
               </>
             )}
+            <span className="chip-more">›</span>
           </button>
           {warnCount > 0 && (
             <button
@@ -2834,12 +2922,6 @@ export default function App() {
             {pickedLive.length ? (
               <div className="selection-bar" role="status">
                 <span className="sel-label">{tr("已選取 {n} 個音", { n: pickedLive.length })}</span>
-                <button className="toggle" onClick={() => edit.octave(1)} title={tr("高八度（⌘/Ctrl+↑）")}>
-                  {tr("高八度")}
-                </button>
-                <button className="toggle" onClick={() => edit.octave(-1)} title={tr("低八度（⌘/Ctrl+↓）")}>
-                  {tr("低八度")}
-                </button>
                 <button className="toggle" onClick={() => setPicked([])} aria-label={tr("取消選取")} title={tr("取消選取（Esc）")}>
                   ✕
                 </button>
@@ -2881,12 +2963,19 @@ export default function App() {
                   ✕
                 </button>
               </div>
+            ) : !editing ? (
+              <span className="score-info">
+                <span>♩ = {bpm}</span>
+                <span className="sep">·</span>
+                <span>{currentKeyName}</span>
+              </span>
             ) : null}
             {!editing && (
               <div className="score-actions">
+                <div className="btn-group desk-only">
                 <button
                   type="button"
-                  className="toggle desk-only"
+                  className="toggle"
                   onClick={undo}
                   disabled={undoRef.current.length === 0 || hist < 0}
                   title={tr("復原上一步（⌘Z 或 Ctrl+Z）")}
@@ -2895,16 +2984,18 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  className="toggle desk-only"
+                  className="toggle"
                   onClick={redo}
                   disabled={redoRef.current.length === 0 || hist < 0}
                   title={tr("重做（⌘⇧Z、Ctrl+Shift+Z 或 Ctrl+Y）")}
                 >
                   {tr("重做")}
                 </button>
-                <button className="toggle desk-only" onClick={openPatch} disabled={importing !== null} title={tr("匯入幾頁，取代一段或插入")}>
+                <button className="toggle" onClick={openPatch} disabled={importing !== null} title={tr("匯入幾頁，取代一段或插入")}>
                   {tr("用匯入修正")}
                 </button>
+                </div>
+                <div className="btn-group">
                 <button
                   className={hearClick ? 'toggle on' : 'toggle'}
                   aria-pressed={hearClick}
@@ -2913,6 +3004,16 @@ export default function App() {
                 >
                   {tr("點擊發聲")}
                 </button>
+                <button
+                  type="button"
+                  className={evenDynamics ? 'toggle on' : 'toggle'}
+                  aria-pressed={evenDynamics}
+                  onClick={() => setEvenDynamics(!evenDynamics)}
+                  title={tr("不管 pp、ff 這些記號，每個音一樣大聲")}
+                >
+                  {tr("忽略強弱")}
+                </button>
+                </div>
                 <button className="toggle edit-toggle desk-only" onClick={startEditing} title={tr("在譜上直接輸入與修改音符")}>
                   {tr("✎ 編輯")}
                 </button>
@@ -2958,10 +3059,6 @@ export default function App() {
                 onFixedDo={(on) => setSolfege(on ? 'fixed' : 'movable')}
                 voiceName={curSel && score.voices.length > 1 ? score.voices[curSel.voice]?.name : undefined}
                 keyHere={selDrums ? undefined : keyHere}
-                lyric={selIsNote && curSel ? E.lyricOf(ev, curSel) : null}
-                onLyric={(text) => {
-                  if (curSel) apply(E.setLyric(ev, curSel, text));
-                }}
                 onInfo={() => setInfoOpen(true)}
                 onDone={() => setEditing(false)}
               />
@@ -2986,6 +3083,7 @@ export default function App() {
           </div>
           {/* abcjs rewrites the style of the element it renders into, so zoom goes on a wrapper. */}
           <div
+            ref={scoreWrapRef}
             className="score"
             style={
               layout === 'auto'
@@ -3009,6 +3107,32 @@ export default function App() {
                 if (editing && (e.target as Element).closest('.abcjs-meta-top')) setInfoOpen(true);
               }}
             />
+            {pickedLive.length > 0 && selEls.length > 0 && scoreWrapRef.current && (
+              <NotePopover
+                key="picked"
+                target={selEls}
+                container={scoreWrapRef.current}
+                lyrics={null}
+                lyricUsed={[]}
+                onLyric={() => {}}
+                onRemoveLyricLine={() => {}}
+                onOctave={edit.octave}
+                onSemitone={edit.semitone}
+              />
+            )}
+            {editing && !pickedLive.length && selIsNote && curSel && selEls.length > 0 && scoreWrapRef.current && (
+              <NotePopover
+                key={`${curSel.voice}:${curSel.at}`}
+                target={selEls}
+                container={scoreWrapRef.current}
+                lyrics={E.lyricsOf(ev, curSel, E.lyricLineCount(ev.src))}
+                onLyric={(text, verse) => apply(E.setLyric(ev, curSel, text, verse))}
+                lyricUsed={Array.from({ length: E.lyricLineCount(ev.src) }, (_, v) => E.lyricLineUsed(ev.src, v))}
+                onRemoveLyricLine={(verse) => apply(E.removeLyricLine(ev, curSel, verse))}
+                onOctave={edit.octave}
+                onSemitone={edit.semitone}
+              />
+            )}
           </div>
           {partVoices != null && partVoices.length === 0 && <p className="part-empty">{tr("沒有選擇聲部。")}</p>}
         </section>
@@ -3276,6 +3400,19 @@ export default function App() {
               )}
             </div>
             <p className="setting-note">{tr("轉調會寫進譜裡（transpose），分享出去的連結也會是新的調。")}</p>
+          </section>
+
+          <section className="setting-group">
+            <h3>{tr("大小聲")}</h3>
+            <button
+              type="button"
+              className={evenDynamics ? 'toggle on' : 'toggle'}
+              aria-pressed={evenDynamics}
+              onClick={() => setEvenDynamics(!evenDynamics)}
+            >
+              {tr("忽略強弱記號")}
+            </button>
+            <p className="setting-note">{tr("打開後 pp、ff、fp 這些記號都不管，每個音一樣大聲，比較好跟自己的聲部。譜上方也有同一個按鈕。")}</p>
           </section>
 
           <section className="setting-group">

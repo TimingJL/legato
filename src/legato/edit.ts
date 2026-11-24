@@ -470,14 +470,72 @@ function lineEndAt(src: string, start: number): number {
   return nl < 0 ? src.length : nl;
 }
 
-/** The `>` line directly under a music line. */
-function lyricLineAt(src: string, musicStart: number): { start: number; end: number } | null {
-  const musicEnd = lineEndAt(src, musicStart);
-  if (musicEnd >= src.length || src[musicEnd] !== '\n') return null;
-  const start = musicEnd + 1;
-  const end = lineEndAt(src, start);
-  if (!src.slice(start, end).trim().startsWith('>')) return null;
-  return { start, end };
+/**
+ * The `>` lines directly under a music line, one per verse (line 1 first).
+ * Several lines stack under the staff, e.g. Chinese on line 1, Korean on line 2.
+ */
+function lyricLinesAt(src: string, musicStart: number): { start: number; end: number }[] {
+  const out: { start: number; end: number }[] = [];
+  let end = lineEndAt(src, musicStart);
+  while (end < src.length && src[end] === '\n') {
+    const start = end + 1;
+    const next = lineEndAt(src, start);
+    if (!src.slice(start, next).trim().startsWith('>')) break;
+    out.push({ start, end: next });
+    end = next;
+  }
+  return out;
+}
+
+/** Lyric line `verse` (0 = the first) of every music line, as syllables. */
+function verseLines(src: string, verse: number): { start: number; end: number }[] {
+  const out: { start: number; end: number }[] = [];
+  let run = 0;
+  let offset = 0;
+  for (const line of src.split('\n')) {
+    if (line.trim().startsWith('>')) {
+      if (run === verse) out.push({ start: offset, end: offset + line.length });
+      run++;
+    } else run = 0;
+    offset += line.length + 1;
+  }
+  return out;
+}
+
+/** Does lyric line `verse` have any words anywhere in the score? */
+export function lyricLineUsed(src: string, verse: number): boolean {
+  return verseLines(src, verse).some((l) => parseSyllables(lyricBody(src, l)).some((x) => x.kind === 'word'));
+}
+
+/**
+ * Take lyric line `verse` out of the whole score (the lines below move up one).
+ * Only for a line with no words left, so nothing sung is lost.
+ */
+export function removeLyricLine(env: Env, sel: Sel | null, verse: number): Edit | null {
+  if (lyricLineUsed(env.src, verse)) return null;
+  const lines = verseLines(env.src, verse);
+  if (!lines.length) return null;
+  let src = env.src;
+  let shift = 0;
+  let at = sel?.at ?? 0;
+  for (const l of lines.reverse()) {
+    // Take the line with the newline before it.
+    src = src.slice(0, l.start - 1) + src.slice(l.end);
+    if (sel && l.start <= sel.at) shift += l.end - l.start + 1;
+  }
+  at -= shift;
+  return { src, sel: sel ? { ...sel, at } : null };
+}
+
+/** Most lyric lines under any one music line in the score. */
+export function lyricLineCount(src: string): number {
+  let most = 0;
+  let run = 0;
+  for (const line of src.split('\n')) {
+    if (line.trim().startsWith('>')) most = Math.max(most, ++run);
+    else run = 0;
+  }
+  return most;
 }
 
 /**
@@ -557,29 +615,42 @@ export interface LyricSlot {
   held: boolean;
 }
 
-/** The lyric under the selected note, or null when the selection is not a note. */
-export function lyricOf(env: Env, sel: Sel | null): LyricSlot | null {
+/**
+ * The lyric under the selected note on each lyric line (`lines` slots, more
+ * when this music line has more), or null when the selection is not a note.
+ */
+export function lyricsOf(env: Env, sel: Sel | null, lines = 1): LyricSlot[] | null {
   const f = find(env, sel);
   if (!f || !sings(f.t)) return null;
   const music = env.src.slice(f.t.lineStart, lineEndAt(env.src, f.t.lineStart));
-  const line = lyricLineAt(env.src, f.t.lineStart);
-  const syls = line ? parseSyllables(lyricBody(env.src, line)) : [];
-  const syl = syls[lyricIndex(music, f.t.abs - f.t.lineStart, syls)];
-  if (!syl || syl.kind === 'skip') return { text: '', held: false };
-  if (syl.kind === 'hold') return { text: '', held: true };
-  return { text: syl.text, held: false };
+  const found = lyricLinesAt(env.src, f.t.lineStart);
+  return Array.from({ length: Math.max(1, lines, found.length) }, (_, v) => {
+    const line = found[v];
+    const syls = line ? parseSyllables(lyricBody(env.src, line)) : [];
+    const syl = syls[lyricIndex(music, f.t.abs - f.t.lineStart, syls)];
+    if (!syl || syl.kind === 'skip') return { text: '', held: false };
+    if (syl.kind === 'hold') return { text: '', held: true };
+    return { text: syl.text, held: false };
+  });
 }
 
-/** Set, add, or clear the lyric under the selected note. An empty string removes it. */
-export function setLyric(env: Env, sel: Sel, raw: string): Edit | null {
+/**
+ * Set, add, or clear the lyric under the selected note on lyric line `verse`
+ * (0 = the first line). An empty string removes it.
+ */
+export function setLyric(env: Env, sel: Sel, raw: string, verse = 0): Edit | null {
   const f = find(env, sel);
   if (!f || !sings(f.t)) return null;
   const musicEnd = lineEndAt(env.src, f.t.lineStart);
   const music = env.src.slice(f.t.lineStart, musicEnd);
   const count = tokenize(music).filter(sings).length;
   const typed = raw.trim().replace(/\s+/g, '');
-  const line = lyricLineAt(env.src, f.t.lineStart);
-  const syls = line ? parseSyllables(lyricBody(env.src, line)) : Array.from({ length: count }, skipSyl);
+  const found = lyricLinesAt(env.src, f.t.lineStart);
+  // Every line as syllables; missing lines up to `verse` start empty so later
+  // lines keep their place (line 2 stays the second line under the staff).
+  const verses = found.map((l) => parseSyllables(lyricBody(env.src, l)));
+  while (verses.length <= verse) verses.push(Array.from({ length: count }, skipSyl));
+  const syls = verses[verse];
   const index = lyricIndex(music, f.t.abs - f.t.lineStart, syls);
   while (syls.length < Math.max(count, index + 1)) syls.push(skipSyl());
   const current = syls[index] ?? skipSyl();
@@ -588,23 +659,27 @@ export function setLyric(env: Env, sel: Sel, raw: string): Edit | null {
   else if (typed === '_') next = { text: '', kind: 'hold', hyphen: false };
   else {
     const text = typed.replace(/-+$/, '');
-    const cjk = /[\u3400-\u9fff]/.test(text);
+    const cjk = /[\u3400-\u9fff\uac00-\ud7af\u3040-\u30ff]/.test(text);
     next = { text, kind: 'word', hyphen: typed.endsWith('-') || (!cjk && current.hyphen) };
   }
   if (next.kind === current.kind && next.text === current.text && next.hyphen === current.hyphen) return null;
   syls[index] = next;
-  const keep = syls.some((s) => s.kind !== 'skip');
-  let src: string;
-  if (!keep) {
-    if (!line) return null;
-    src = env.src.slice(0, line.start - 1) + env.src.slice(line.end);
-  } else if (!line) {
-    src = `${env.src.slice(0, musicEnd)}\n> ${serializeSyllables(syls)}${env.src.slice(musicEnd)}`;
-  } else {
-    const head = env.src.slice(line.start, line.end).match(/^\s*>\s*/)?.[0] ?? '> ';
-    const prefix = head.endsWith(' ') ? head : `${head} `;
-    src = env.src.slice(0, line.start) + prefix + serializeSyllables(syls) + env.src.slice(line.end);
-  }
+  // Empty lines at the bottom go away; an empty line above a used one stays so
+  // the lines below it do not move up.
+  while (verses.length && !verses[verses.length - 1].some((x) => x.kind !== 'skip')) verses.pop();
+  const heads = found.map((l) => {
+    const head = env.src.slice(l.start, l.end).match(/^\s*>\s*/)?.[0] ?? '> ';
+    return head.endsWith(' ') ? head : `${head} `;
+  });
+  // Trailing skips say nothing; an empty line keeps one `*` so it stays a line.
+  const trimmed = verses.map((v) => {
+    const out = [...v];
+    while (out.length > 1 && out[out.length - 1].kind === 'skip') out.pop();
+    return out;
+  });
+  const block = trimmed.map((v, i) => `\n${heads[i] ?? '> '}${serializeSyllables(v)}`).join('');
+  const blockEnd = found.length ? found[found.length - 1].end : musicEnd;
+  const src = env.src.slice(0, musicEnd) + block + env.src.slice(blockEnd);
   return src === env.src ? null : { src, sel };
 }
 
@@ -780,6 +855,15 @@ export const octave = (env: Env, sel: Sel, dir: 1 | -1) =>
  * place in the voice, so a spelling change does not land on the wrong one.
  */
 export function shiftOctaves(env: Env, sels: Sel[], dir: 1 | -1): (Edit & { sels: Sel[] }) | null {
+  return shiftEach(env, sels, (e, sel) => octave(e, sel, dir));
+}
+
+/** Move every selected note up or down a semitone (same rules as shiftOctaves). */
+export function shiftSemitones(env: Env, sels: Sel[], dir: 1 | -1): (Edit & { sels: Sel[] }) | null {
+  return shiftEach(env, sels, (e, sel) => semitone(e, sel, dir));
+}
+
+function shiftEach(env: Env, sels: Sel[], change: (env: Env, sel: Sel) => Edit | null): (Edit & { sels: Sel[] }) | null {
   const seen = new Set<string>();
   const marks: { voice: number; i: number }[] = [];
   for (const sel of sels) {
@@ -799,7 +883,7 @@ export function shiftOctaves(env: Env, sels: Sel[], dir: 1 | -1): (Edit & { sels
   for (const { m } of order) {
     const t = voiceTokens(cur.parsed, m.voice, cur.ctx)[m.i];
     if (!t || !isMusic(t)) continue;
-    const edit = octave(cur, { voice: m.voice, at: t.abs }, dir);
+    const edit = change(cur, { voice: m.voice, at: t.abs });
     if (!edit) continue;
     const parsed = parseLegato(edit.src);
     cur = { src: edit.src, parsed, ctx: contextOf(parsed) };
