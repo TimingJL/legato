@@ -2843,7 +2843,6 @@ export default function App() {
                 </span>
               </>
             )}
-            <span className="chip-more">›</span>
           </button>
           {warnCount > 0 && (
             <button

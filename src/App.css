@@ -120,10 +120,6 @@ button.chip.on {
 .chip .sep {
   color: var(--muted);
 }
-.chip .chip-more {
-  color: var(--accent-ink);
-  font-weight: 600;
-}
 /* Tempo and key, left of the score's buttons. Just shown, not a button. */
 .score-info {
   display: flex;
