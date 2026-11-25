@@ -354,3 +354,69 @@ export function recordFixes(xml, fixes) {
   const block = `<identification><miscellaneous>${fields}</miscellaneous></identification>`;
   return xml.replace(/(<defaults\b|<credit\b|<part-list\b)/, `${block}$1`);
 }
+
+// A trill sign the PDF doesn't have. Notation software writes its music font as
+// text, the trill sign included ("tr" in Maestro/Opus is Ù, SMuFL U+E566), so on
+// such a page a trill Audiveris reports with no trill sign near it was misread
+// (often a slur end, a stray dot or a bit of text).
+const TRILL_SIGN = /tr|[Ù]/;
+// Notation-font text: legacy fonts land in the private-use area (U+F0xx) or as
+// œ ˙ ú Ï; SMuFL fonts in U+E000–U+F8FF.
+const MUSIC_FONT = /^[-œ˙úÏ]+$/;
+
+/**
+ * Take out trill marks that have no trill sign printed near them, on pages whose
+ * music font is text. Scans (no text layer) are left alone.
+ * @param {string} xml
+ * @param {{ width: number, height: number, exact?: boolean, words: { text: string, x: number, y: number, w: number, h: number }[] }[] | null} pages
+ */
+export function dropUnprintedTrills(xml, pages) {
+  if (!pages || !/<trill-mark\b/.test(xml)) return { xml, fixes: [], checked: false };
+  const pageWidth = Number(xml.match(/<page-width>([\d.]+)<\/page-width>/)?.[1]) || 0;
+  if (!pageWidth) return { xml, fixes: [], checked: false };
+  const edits = [];
+  const fixes = [];
+  let checked = false;
+  for (const part of readParts(xml)) {
+    for (const m of part.measures) {
+      const page = pages[m.page];
+      if (!page?.exact || m.left == null) continue;
+      if (page.words.filter((w) => MUSIC_FONT.test(w.text)).length < 10) continue;
+      const scale = page.width / pageWidth;
+      const signs = page.words.filter((w) => TRILL_SIGN.test(w.text));
+      checked = true;
+      let dropped = 0;
+      for (const v of m.voices.values()) {
+        for (const ev of v.events) {
+          for (const n of [ev, ...ev.chord]) {
+            const mark = n.xml.match(/<trill-mark\b[^>]*\/>|<trill-mark\b[^>]*>[\s\S]*?<\/trill-mark>/);
+            if (!mark || ev.x == null) continue;
+            const x = (m.left + ev.x) * scale;
+            // The sign sits over the note head, a little either side.
+            if (signs.some((w) => w.x <= x + 25 && w.x + w.w >= x - 15)) continue;
+            const body = n.xml
+              .replace(mark[0], '')
+              .replace(/<ornaments>\s*<\/ornaments>/, '')
+              .replace(/<notations>\s*<\/notations>/, '');
+            edits.push({ at: n.at, end: n.at + n.xml.length, xml: body });
+            dropped++;
+          }
+        }
+      }
+      if (dropped) fixes.push({ part: part.id, measure: m.number, what: '拿掉譜上沒有的顫音（tr）' });
+    }
+  }
+  if (!edits.length) return { xml, fixes, checked };
+  edits.sort((a, b) => b.at - a.at);
+  let out = xml;
+  for (const e of edits) out = out.slice(0, e.at) + e.xml + out.slice(e.end);
+  return { xml: out, fixes, checked };
+}
+
+/** Say in the file that its trills were checked against the PDF (the importer then keeps them). */
+export function markTrillsChecked(xml) {
+  const field = '<miscellaneous-field name="legato-trills-checked">yes</miscellaneous-field>';
+  if (/<\/miscellaneous>/.test(xml)) return xml.replace(/<\/miscellaneous>/, `${field}</miscellaneous>`);
+  if (/<\/identification>/.test(xml)) return xml.replace(/<\/identification>/, `<miscellaneous>${field}</miscellaneous></identification>`);
+  return xml.replace(/(<defaults\b|<credit\b|<part-list\b)/, `<identification><miscellaneous>${field}</miscellaneous></identification>$1`);
+}

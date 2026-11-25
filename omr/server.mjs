@@ -17,7 +17,7 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/p
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { attachLyrics, parseBbox } from './lyrics.mjs';
-import { recordFixes, repairRhythm } from './repair.mjs';
+import { dropUnprintedTrills, markTrillsChecked, recordFixes, repairRhythm } from './repair.mjs';
 
 const env = (name, fallback) => process.env[name] ?? fallback;
 const PORT = Number(env('PORT', 8080));
@@ -268,7 +268,10 @@ async function refine(job, mxlPath, dir) {
 
     const repaired = repairRhythm(xml, pages);
     if (repaired.fixes.length) log('refine', job.id, 'rhythm fixes', repaired.fixes.length);
-    let next = recordFixes(repaired.xml, repaired.fixes);
+    const trills = dropUnprintedTrills(repaired.xml, pages);
+    if (trills.fixes.length) log('refine', job.id, 'trills dropped', trills.fixes.length);
+    let next = recordFixes(trills.xml, [...repaired.fixes, ...trills.fixes]);
+    if (trills.checked) next = markTrillsChecked(next);
     if (pages) {
       const withLyrics = attachLyrics(next, pages);
       log('refine', job.id, 'lyrics attached', withLyrics.split('<lyric ').length - next.split('<lyric ').length);

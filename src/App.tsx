@@ -984,7 +984,17 @@ export default function App() {
       const v = el.getAttribute('class')?.match(/(?:^|\s)abcjs-v(\d+)/);
       if (!v) continue;
       const voice = listed ? listed[Number(v[1])] : Number(v[1]);
-      el.classList.toggle('legato-dim', voice !== undefined && silent.has(voice));
+      const dim = voice !== undefined && silent.has(voice);
+      // Bar numbers sit inside the top staff's bar lines: fade the line, keep the number readable.
+      if (el.classList.contains('abcjs-bar') && el.querySelector('.abcjs-bar-number')) {
+        el.classList.remove('legato-dim');
+        for (const part of el.children) {
+          if (!part.classList.contains('abcjs-bar-number')) part.classList.toggle('legato-dim', dim);
+        }
+        continue;
+      }
+      if (el.classList.contains('abcjs-bar-number')) continue;
+      el.classList.toggle('legato-dim', dim);
     }
   }, [tune, silentKey, partVoices]);
 
@@ -1314,6 +1324,7 @@ export default function App() {
       r.measures ? tr("{n} 個小節的拍數", { n: r.measures }) : '',
       r.dynamics ? tr("{n} 個重複的記號", { n: r.dynamics }) : '',
       r.hairpins ? tr("{n} 個漸強漸弱", { n: r.hairpins }) : '',
+      r.trills ? tr("{n} 個人聲聲部的顫音（tr）", { n: r.trills }) : '',
     ].filter(Boolean);
     if (r.src !== src) apply({ src: r.src, sel: null });
     setToast(
@@ -3129,6 +3140,8 @@ export default function App() {
                 onLyric={(text, verse) => apply(E.setLyric(ev, curSel, text, verse))}
                 lyricUsed={Array.from({ length: E.lyricLineCount(ev.src) }, (_, v) => E.lyricLineUsed(ev.src, v))}
                 onRemoveLyricLine={(verse) => apply(E.removeLyricLine(ev, curSel, verse))}
+                marks={E.marksOf(ev, curSel)}
+                onRemoveMark={(n) => apply(E.removeMark(ev, curSel, n))}
                 onOctave={edit.octave}
                 onSemitone={edit.semitone}
               />

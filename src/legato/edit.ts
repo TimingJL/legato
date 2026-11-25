@@ -1475,3 +1475,19 @@ export function restoreTriplet(env: Env, voice: number, measure: number): Edit |
   for (const e of edits.sort((a, b) => b.from - a.from || (a.text ? 1 : -1))) src = splice(src, e.from, e.to, e.text);
   return { src, sel: null };
 }
+
+/** The marks written before the note (dynamics, trill, fermata, text…), as written. */
+export function marksOf(env: Env, sel: Sel | null): string[] {
+  const f = find(env, sel);
+  if (!f) return [];
+  return f.t.prefix.match(/![^!\s]*!|\+[^+\s]*\+|"[^"]*"|./g) ?? [];
+}
+
+/** Take out the n-th mark of `marksOf`. */
+export function removeMark(env: Env, sel: Sel, n: number): Edit | null {
+  const f = find(env, sel);
+  if (!f) return null;
+  const parts = f.t.prefix.match(/![^!\s]*!|\+[^+\s]*\+|"[^"]*"|./g) ?? [];
+  if (n < 0 || n >= parts.length) return null;
+  return replaceTok(env, sel, f.t, { prefix: parts.filter((_, i) => i !== n).join('') });
+}

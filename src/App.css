@@ -2717,3 +2717,30 @@ a.contact:hover {
   opacity: 0.35;
   cursor: default;
 }
+/* The marks on the note (dynamics, tr, fermata, text): tap one to take it out. */
+.note-pop-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.note-pop-marks > span {
+  min-width: 3.8em;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.note-pop-mark {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 13px;
+  font-style: italic;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.note-pop-mark > span {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--muted);
+  margin-left: 2px;
+}

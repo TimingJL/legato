@@ -496,6 +496,16 @@ const ARTIC: Record<string, string> = {
   falloff: anno('falloff'),
 };
 
+/** Trill marks (`!trill!`, and the start and end of a trill line) taken out of some music text. */
+export function withoutTrills(text: string): { text: string; removed: number } {
+  let removed = 0;
+  const out = text.replace(/[!+]trill[()]?[!+]/g, () => {
+    removed++;
+    return '';
+  });
+  return { text: out, removed };
+}
+
 function ornamentMarks(orn: Element): string {
   let s = '';
   for (const c of Array.from(orn.children)) {
@@ -1366,6 +1376,26 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
         names: names.join('、'),
       }),
     );
+
+  // A trill over sung words is almost always a misreading (a slur end, a dot, a
+  // bit of text): take it out, and say where, in case the score does have one.
+  // Not when the recognition server already checked the trills against the PDF.
+  const trillsGone = new Map<number, string[]>();
+  const trillsChecked = !!root.querySelector('identification miscellaneous-field[name="legato-trills-checked"]');
+  for (const v of voices) {
+    if (trillsChecked || !v.hasLyrics) continue;
+    v.measures = v.measures.map((m, i) => {
+      const { text, removed } = withoutTrills(m);
+      if (removed) {
+        const names = trillsGone.get(i + 1) ?? [];
+        if (!names.includes(v.name)) names.push(v.name);
+        trillsGone.set(i + 1, names);
+      }
+      return text;
+    });
+  }
+  for (const [measure, names] of [...trillsGone].sort((a, b) => a[0] - b[0]))
+    out.push(tr("// 自動修正：第 {measure} 小節 {names}：拿掉人聲聲部的顫音（tr），原譜真的有的話請加回去", { measure, names: names.join('、') }));
 
   // A part that stops early gets rests for the measures the others still have.
   for (const v of voices) {

@@ -115,6 +115,57 @@ function LyricFields(props: {
   );
 }
 
+const DYNAMICS = new Set(['pppp', 'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'ffff', 'sfz', 'sf', 'fp', 'rfz']);
+const MARK_NAMES: Record<string, [string, string]> = {
+  trill: ['tr', '顫音（快速和上面的音交替）'],
+  T: ['tr', '顫音（快速和上面的音交替）'],
+  'trill(': ['tr~', '顫音（開始）'],
+  'trill)': ['~tr', '顫音（結束）'],
+  fermata: ['𝄐', '延長記號'],
+  H: ['𝄐', '延長記號'],
+  invertedfermata: ['𝄑', '延長記號'],
+  staccato: ['·', '斷音'],
+  '.': ['·', '斷音'],
+  accent: ['>', '重音'],
+  L: ['>', '重音'],
+  '>': ['>', '重音'],
+  tenuto: ['–', '保持音'],
+  marcato: ['^', '強重音'],
+  mordent: ['𝆙', '波音'],
+  M: ['𝆙', '波音'],
+  lowermordent: ['𝆙', '波音'],
+  uppermordent: ['𝆙', '逆波音'],
+  P: ['𝆙', '逆波音'],
+  pralltriller: ['𝆙', '逆波音'],
+  turn: ['∽', '迴音'],
+  '~': ['∽', '迴音'],
+  breath: [',', '換氣'],
+  'crescendo(': ['<', '漸強（開始）'],
+  'crescendo)': ['<', '漸強（結束）'],
+  '<(': ['<', '漸強（開始）'],
+  '<)': ['<', '漸強（結束）'],
+  'diminuendo(': ['>', '漸弱（開始）'],
+  'diminuendo)': ['>', '漸弱（結束）'],
+  '>(': ['>', '漸弱（開始）'],
+  '>)': ['>', '漸弱（結束）'],
+  segno: ['𝄋', '反覆記號'],
+  coda: ['𝄌', '尾聲記號'],
+  arpeggio: ['⟆', '琶音'],
+};
+
+/** A short label and a plain explanation for one mark as written. */
+function markName(raw: string): { label: string; title: string } {
+  if (raw.startsWith('"')) {
+    const text = raw.slice(1, -1).replace(/^[\^_<>@]/, '');
+    return { label: text, title: tr("文字「{text}」", { text }) };
+  }
+  const name = raw.replace(/^[!+]|[!+]$/g, '');
+  if (DYNAMICS.has(name)) return { label: name, title: tr("力度 {name}", { name }) };
+  const known = MARK_NAMES[name];
+  if (known) return { label: known[0], title: tr(known[1]) };
+  return { label: name, title: name };
+}
+
 export function NotePopover(props: {
   /** The selected note's drawn parts on the staff. */
   target: Element[];
@@ -125,6 +176,9 @@ export function NotePopover(props: {
   lyricUsed: boolean[];
   onLyric: (text: string, verse: number) => void;
   onRemoveLyricLine: (verse: number) => void;
+  /** The marks on the note as written (`!trill!`, `"^rit."`, `T`…); none for several notes. */
+  marks?: string[];
+  onRemoveMark?: (n: number) => void;
   onOctave: (dir: 1 | -1) => void;
   onSemitone: (dir: 1 | -1) => void;
 }) {
@@ -184,6 +238,26 @@ export function NotePopover(props: {
           ♭
         </button>
       </div>
+      {props.marks && props.marks.length > 0 && (
+        <div className="note-pop-marks">
+          <span>{tr("記號")}</span>
+          {props.marks.map((m, n) => {
+            const { label, title } = markName(m);
+            return (
+              <button
+                key={`${n}:${m}`}
+                type="button"
+                className="note-pop-mark"
+                onMouseDown={keepFocus}
+                onClick={() => props.onRemoveMark?.(n)}
+                title={tr("拿掉：{title}", { title })}
+              >
+                {label} <span aria-hidden>✕</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       {props.lyrics && <LyricFields lines={props.lyrics} used={props.lyricUsed} onCommit={props.onLyric} onRemoveLine={props.onRemoveLyricLine} />}
     </div>
   );

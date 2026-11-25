@@ -8,6 +8,7 @@ import { parseLegato } from './format';
 import { checkScore } from './validate';
 import { withIssueNotes } from './importer';
 import { t as tr } from '../i18n';
+import { withoutTrills } from './musicxml';
 
 const DYNAMIC = /^!(?:p{1,4}|f{1,4}|mp|mf|sfz?|sffz|fp|sfp|rfz?|fz)!$/;
 const HAIRPIN = /^!(crescendo|diminuendo|<|>)([()])!$/;
@@ -19,6 +20,8 @@ export interface RecheckReport {
   triplets: number;
   dynamics: number;
   hairpins: number;
+  /** Trills taken out of sung parts. */
+  trills: number;
   /** Reminders left, to check against the original. */
   left: number;
 }
@@ -100,9 +103,30 @@ function withoutReminders(src: string): string {
 
 const isBeatIssue = (message: string) => /第\s*\d+\s*小節是\s*[\d.]+\s*拍|has [\d.]+ beats/.test(message);
 
+/** Take the trills out of the sung parts (those with lyrics under the notes). */
+export function dropSungTrills(src: string): { src: string; trills: number } {
+  let trills = 0;
+  const parts = src.split(/^(?=## )/m).map((part) => {
+    if (!part.startsWith('## ')) return part;
+    const lines = part.split('\n');
+    const sung = lines.some((l) => l.trim().startsWith('>'));
+    if (!sung) return part;
+    return lines
+      .map((line, i) => {
+        if (i === 0 || !isMusicLine(line)) return line;
+        const r = withoutTrills(line);
+        trills += r.removed;
+        return r.text;
+      })
+      .join('\n');
+  });
+  return { src: parts.join(''), trills };
+}
+
 export function recheck(src: string): RecheckReport {
   const tidy = tidyMarks(withoutReminders(src));
-  let text = tidy.src;
+  const sungTrills = dropSungTrills(tidy.src);
+  let text = sungTrills.src;
 
   // Triplets a scan broke (a stray rest of about a third of a beat), before
   // fitting measures: put back, a triplet sounds as written.
@@ -152,6 +176,7 @@ export function recheck(src: string): RecheckReport {
     triplets,
     dynamics: tidy.dynamics,
     hairpins: tidy.hairpins,
+    trills: sungTrills.trills,
     left: issues.length,
   };
 }
