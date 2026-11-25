@@ -2734,6 +2734,10 @@ a.contact:hover {
   font-weight: 650;
   white-space: nowrap;
 }
+.note-pop-mark.plain {
+  font-style: normal;
+  font-weight: 500;
+}
 .note-pop-mark > span {
   font-style: normal;
   font-weight: 400;

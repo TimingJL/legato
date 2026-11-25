@@ -710,4 +710,9 @@ export const en: Record<string, string> = {
   "琶音": "Arpeggio",
   "// 自動修正：第 {measure} 小節 {names}：拿掉人聲聲部的顫音（tr），原譜真的有的話請加回去": "// Fixed: measure {measure} {names}: took out a trill (tr) in a sung part; add it back if the original has one",
   "{n} 個人聲聲部的顫音（tr）": "{n} trills (tr) in sung parts",
+  "拿掉連結線（接到下一個同音高的音，兩個音唱成一個長音）": "Remove the tie (to the next note of the same pitch, sung as one long note)",
+  "連結線": "Tie",
+  "圓滑線": "Slur",
+  "拿掉從這個音開始的圓滑線（連到後面幾個音的弧線）": "Remove the slur starting on this note (the curve over the next notes)",
+  "拿掉在這個音結束的圓滑線（從前面連過來的弧線）": "Remove the slur ending on this note (the curve from earlier notes)",
 };

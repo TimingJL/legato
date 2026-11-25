@@ -1491,3 +1491,54 @@ export function removeMark(env: Env, sel: Sel, n: number): Edit | null {
   if (n < 0 || n >= parts.length) return null;
   return replaceTok(env, sel, f.t, { prefix: parts.filter((_, i) => i !== n).join('') });
 }
+
+/** Slurs `( … )` in a voice: each opening and closing bracket, paired, with the notes they sit on. */
+function slurPairs(env: Env, voice: number) {
+  const toks = voiceTokens(env.parsed, voice, env.ctx);
+  const pairs: { open: number; close: number | null; first: number | null; last: number | null }[] = [];
+  const stack: (typeof pairs)[number][] = [];
+  let lastNote: number | null = null;
+  let waiting: (typeof pairs)[number][] = [];
+  for (const t of toks) {
+    const text = env.src.slice(t.abs, t.absEnd);
+    if (t.kind === 'other' && text === '(') {
+      const p = { open: t.abs, close: null, first: null, last: null };
+      pairs.push(p);
+      stack.push(p);
+      waiting.push(p);
+    } else if (t.kind === 'other' && text === ')') {
+      const p = stack.pop();
+      if (p) {
+        p.close = t.abs;
+        p.last = lastNote;
+      }
+    } else if (isMusic(t)) {
+      for (const p of waiting) p.first = t.abs;
+      waiting = [];
+      lastNote = t.abs;
+    }
+  }
+  return pairs;
+}
+
+/** Does a slur start or end on this note, and is it tied to the next? */
+export function slurOf(env: Env, sel: Sel | null): { starts: boolean; ends: boolean; tie: boolean } {
+  const f = find(env, sel);
+  if (!f || !sel) return { starts: false, ends: false, tie: false };
+  const pairs = slurPairs(env, sel.voice);
+  return {
+    starts: pairs.some((p) => p.first === sel.at),
+    ends: pairs.some((p) => p.close !== null && p.last === sel.at),
+    tie: f.t.tie,
+  };
+}
+
+/** Take out the slur that starts (or ends) on this note: both of its brackets. */
+export function removeSlur(env: Env, sel: Sel, side: 'start' | 'end'): Edit | null {
+  const p = slurPairs(env, sel.voice).find((x) => (side === 'start' ? x.first === sel.at : x.close !== null && x.last === sel.at));
+  if (!p) return null;
+  const cuts = [p.open, p.close].filter((x): x is number => x !== null).sort((a, b) => b - a);
+  let src = env.src;
+  for (const at of cuts) src = splice(src, at, at + 1, '');
+  return { src, sel: { ...sel, at: sel.at - cuts.filter((x) => x < sel.at).length } };
+}

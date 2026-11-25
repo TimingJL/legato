@@ -3141,6 +3141,9 @@ export default function App() {
                 onRemoveLyricLine={(verse) => apply(E.removeLyricLine(ev, curSel, verse))}
                 marks={E.marksOf(ev, curSel)}
                 onRemoveMark={(n) => apply(E.removeMark(ev, curSel, n))}
+                lines={E.slurOf(ev, curSel)}
+                onRemoveSlur={(side) => apply(E.removeSlur(ev, curSel, side))}
+                onRemoveTie={() => apply(E.toggleTie(ev, curSel))}
                 onOctave={edit.octave}
                 onSemitone={edit.semitone}
               />

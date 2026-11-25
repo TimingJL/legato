@@ -179,6 +179,10 @@ export function NotePopover(props: {
   /** The marks on the note as written (`!trill!`, `"^rit."`, `T`…); none for several notes. */
   marks?: string[];
   onRemoveMark?: (n: number) => void;
+  /** The curved lines on the note: a slur starting or ending here, a tie to the next note. */
+  lines?: { starts: boolean; ends: boolean; tie: boolean };
+  onRemoveSlur?: (side: 'start' | 'end') => void;
+  onRemoveTie?: () => void;
   onOctave: (dir: 1 | -1) => void;
   onSemitone: (dir: 1 | -1) => void;
 }) {
@@ -238,10 +242,43 @@ export function NotePopover(props: {
           ♭
         </button>
       </div>
-      {props.marks && props.marks.length > 0 && (
+      {((props.marks?.length ?? 0) > 0 || props.lines?.starts || props.lines?.ends || props.lines?.tie) && (
         <div className="note-pop-marks">
           <span>{tr("記號")}</span>
-          {props.marks.map((m, n) => {
+          {props.lines?.tie && (
+            <button
+              type="button"
+              className="note-pop-mark plain"
+              onMouseDown={keepFocus}
+              onClick={() => props.onRemoveTie?.()}
+              title={tr("拿掉連結線（接到下一個同音高的音，兩個音唱成一個長音）")}
+            >
+              {tr("連結線")} <span aria-hidden>✕</span>
+            </button>
+          )}
+          {props.lines?.starts && (
+            <button
+              type="button"
+              className="note-pop-mark plain"
+              onMouseDown={keepFocus}
+              onClick={() => props.onRemoveSlur?.('start')}
+              title={tr("拿掉從這個音開始的圓滑線（連到後面幾個音的弧線）")}
+            >
+              {tr("圓滑線")} <span aria-hidden>✕</span>
+            </button>
+          )}
+          {props.lines?.ends && (
+            <button
+              type="button"
+              className="note-pop-mark plain"
+              onMouseDown={keepFocus}
+              onClick={() => props.onRemoveSlur?.('end')}
+              title={tr("拿掉在這個音結束的圓滑線（從前面連過來的弧線）")}
+            >
+              {tr("圓滑線")} <span aria-hidden>✕</span>
+            </button>
+          )}
+          {(props.marks ?? []).map((m, n) => {
             const { label, title } = markName(m);
             return (
               <button
