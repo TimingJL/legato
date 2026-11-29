@@ -2140,6 +2140,27 @@ export default function App() {
       else edit.semitone(dir);
       return;
     }
+    // A note clicked while reading: ← → go to the note before or after it in the same part, and sound it.
+    if (!editing && caret && !pickedLive.length && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !mod && !e.altKey && !e.shiftKey) {
+      const from = E.abcToSrc(sheet.lineMap, caret.startChar);
+      const next = from && E.step(env, from, e.key === 'ArrowRight' ? 1 : -1);
+      const abcChar = next && !next.after ? E.srcToAbc(sheet.lineMap, next.at) : null;
+      const el =
+        abcChar == null
+          ? null
+          : (tune?.getElementFromChar(abcChar) as unknown as {
+              currentTrackWholeNotes?: number | number[];
+              abselem?: { elemset?: SVGElement[] };
+            } | null);
+      const whole = Array.isArray(el?.currentTrackWholeNotes) ? el.currentTrackWholeNotes[0] : el?.currentTrackWholeNotes;
+      const mm = el?.abselem?.elemset?.map((x) => x.getAttribute('class') ?? '').join(' ').match(/abcjs-mm(\d+)/);
+      e.preventDefault();
+      if (abcChar == null || typeof whole !== 'number' || !mm || !next) return;
+      clickRef.current({ whole, measure: Number(mm[1]) + 1, startChar: abcChar, shift: false, dragStep: 0 });
+      if (!hearClick) preview(next);
+      el?.abselem?.elemset?.[0]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      return;
+    }
     if ((e.key === 'Backspace' || e.key === 'Delete') && activeRange && !editing) {
       e.preventDefault();
       cutMeasures();
