@@ -18,8 +18,9 @@ const isVowel = (text) => VOWEL.test(text.replace(/[^\p{L}]/gu, ''));
  * came from the PDF's own text, which is exact.
  * @param {string} xml
  * @param {{ width: number, height: number, exact?: boolean, words: { text: string, x: number, y: number, w: number, h: number, conf?: number }[] }[]} pages
+ * @param {string[]} [report] lines of the PDF's text that went to no voice are noted here
  */
-export function attachLyrics(xml, pages) {
+export function attachLyrics(xml, pages, report = []) {
   const found = collectNotes(xml);
   if (!found) return xml;
 
@@ -49,6 +50,16 @@ export function attachLyrics(xml, pages) {
     matched.forEach((line, r) => {
       if (line) rows[r].syllables = line.syllables;
     });
+    // A line of the PDF's own text that went to no voice: its words are missing.
+    // Only below the first line that did: above it are the title and credits.
+    const firstY = Math.min(...matched.filter(Boolean).map((l) => l.y));
+    if (page.exact) {
+      for (const line of lines) {
+        if (matched.includes(line) || !(line.y > firstY)) continue;
+        const text = line.syllables.map((s) => s.text).join(CJK.test(line.syllables[0]?.text ?? '') ? '' : ' ');
+        report.push(`第 ${p + 1} 頁有一行歌詞沒有放到任何聲部：「${text}」`);
+      }
+    }
 
     // The PDF's own text is the whole truth: a voice with no line there sings
     // no words (or a vowel), so whatever recognition read under it goes.
@@ -346,8 +357,8 @@ function lyricLines(page) {
     .filter((line) => {
       const cjk = line.syllables.filter((s) => CJK.test(s.text)).length;
       if (line.y < page.height * 0.06 || line.y > page.height * 0.9) return false;
-      // A title is set much larger than the lyrics.
-      if (line.h > medH * 1.5) return false;
+      // A title is set larger than the lyrics, and the composer and date lines smaller.
+      if (line.h > medH * 1.25 || line.h < medH * 0.75) return false;
       if (cjk >= 2) return line.syllables.filter((s) => s.text === '一').length * 2 < cjk;
       if (line.syllables.length && line.syllables.every((x) => isVowel(x.text))) return true;
       return line.syllables.length >= 3;
@@ -424,7 +435,12 @@ export function parseBbox(html) {
     for (const w of page[3].matchAll(
       /<word\b[^>]*xMin="([\d.]+)"[^>]*yMin="([\d.]+)"[^>]*xMax="([\d.]+)"[^>]*yMax="([\d.]+)"[^>]*>([\s\S]*?)<\/word>/g,
     )) {
-      const text = decode(w[5]).trim();
+      // Some fonts draw common characters (自, 生) with the radical or
+      // compatibility code points (⾃, ⽣); turn those back into the usual ones.
+      // Only those: the music font's glyphs must stay as they are.
+      const text = decode(w[5])
+        .replace(/[\u2e80-\u2fdf\uf900-\ufaff]/gu, (ch) => ch.normalize('NFKC'))
+        .trim();
       if (!text) continue;
       const [x0, y0, x1, y1] = [w[1], w[2], w[3], w[4]].map(Number);
       words.push({ text, x: x0, y: y0, w: x1 - x0, h: y1 - y0, exact: true });

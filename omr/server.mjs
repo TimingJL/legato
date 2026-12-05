@@ -17,7 +17,8 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/p
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { attachLyrics, parseBbox } from './lyrics.mjs';
-import { dropUnprintedTrills, markTrillsChecked, recordFixes, repairRhythm } from './repair.mjs';
+import { checkMeasureNumbers, recordChecks } from './check.mjs';
+import { dropUnprintedFermatas, dropUnprintedTrills, markTrillsChecked, recordFixes, repairRhythm } from './repair.mjs';
 
 const env = (name, fallback) => process.env[name] ?? fallback;
 const PORT = Number(env('PORT', 8080));
@@ -270,12 +271,16 @@ async function refine(job, mxlPath, dir) {
     if (repaired.fixes.length) log('refine', job.id, 'rhythm fixes', repaired.fixes.length);
     const trills = dropUnprintedTrills(repaired.xml, pages);
     if (trills.fixes.length) log('refine', job.id, 'trills dropped', trills.fixes.length);
-    let next = recordFixes(trills.xml, [...repaired.fixes, ...trills.fixes]);
+    const fermatas = dropUnprintedFermatas(trills.xml, pages);
+    if (fermatas.fixes.length) log('refine', job.id, 'fermatas dropped', fermatas.fixes.length);
+    let next = recordFixes(fermatas.xml, [...repaired.fixes, ...trills.fixes, ...fermatas.fixes]);
     if (trills.checked) next = markTrillsChecked(next);
     if (pages) {
-      const withLyrics = attachLyrics(next, pages);
+      const checks = checkMeasureNumbers(next, pages);
+      const withLyrics = attachLyrics(next, pages, checks);
       log('refine', job.id, 'lyrics attached', withLyrics.split('<lyric ').length - next.split('<lyric ').length);
-      next = withLyrics;
+      next = recordChecks(withLyrics, checks);
+      if (checks.length) log('refine', job.id, 'checks', checks.length);
     }
     if (next === xml) return;
     await writeFile(xmlPath, next);

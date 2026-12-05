@@ -82,12 +82,21 @@ export type Route = 'omr' | 'ai';
 // Older results were saved before the server read lyrics line by line (and from
 // the PDF's own text). A new prefix makes the next import of the same file ask
 // the server again instead of replaying that copy.
-const OMR_CACHE = 'omr:9:';
+const OMR_CACHE = 'omr:10:';
+
+/** What the recognition server found when it compared the result with the PDF (omr/check.mjs). */
+function pdfChecks(xml: string): ScoreIssue[] {
+  const decode = (t: string) => t.replace(/&(amp|lt|gt);/g, (_, e: string) => ({ amp: '&', lt: '<', gt: '>' })[e] ?? '');
+  return [...xml.matchAll(/<miscellaneous-field name="legato-check">([^<]*)<\/miscellaneous-field>/g)].map((m) => ({
+    message: tr("對照原譜：{text}", { text: decode(m[1]) }),
+  }));
+}
 
 /** Turn Audiveris' MusicXML into a score, and remember it for this file. */
 async function fromRecognized(mxl: File, name: string, hash: string): Promise<ImportOutcome> {
-  const text = musicXmlToLegato(await readMusicXml(mxl), name.replace(/\.[^.]+$/, ''));
-  const issues = checkScore(text);
+  const xml = await readMusicXml(mxl);
+  const text = musicXmlToLegato(xml, name.replace(/\.[^.]+$/, ''));
+  const issues = [...pdfChecks(xml), ...checkScore(text)];
   cacheSet(`${OMR_CACHE}${hash}`, { text, issues });
   return {
     text: withIssueNotes(text, issues, tr("自動辨識：下列地方需要對照原譜確認")),

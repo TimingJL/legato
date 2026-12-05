@@ -413,6 +413,47 @@ export function dropUnprintedTrills(xml, pages) {
   return { xml: out, fixes, checked };
 }
 
+/** The fermata in the usual music fonts (Maestro, Opus, Petrucci): U above the note, u below. */
+const FERMATA_SIGN = /^[Uu\uf055\uf075]$/;
+
+/**
+ * Take out every fermata when the PDF's music font is text and prints none at
+ * all: the curve of a slur or tie ending over a note is often read as one.
+ * A score that does print fermatas keeps all of them.
+ * @param {string} xml
+ * @param {{ width: number, height: number, exact?: boolean, words: { text: string }[] }[] | null} pages
+ */
+export function dropUnprintedFermatas(xml, pages) {
+  if (!pages?.length || !/<fermata\b/.test(xml)) return { xml, fixes: [] };
+  if (!pages.every((p) => p?.exact && p.words.filter((w) => MUSIC_FONT.test(w.text)).length >= 10)) return { xml, fixes: [] };
+  if (pages.some((p) => p.words.some((w) => FERMATA_SIGN.test(w.text)))) return { xml, fixes: [] };
+  const edits = [];
+  const fixes = [];
+  for (const part of readParts(xml)) {
+    for (const m of part.measures) {
+      let dropped = 0;
+      for (const v of m.voices.values()) {
+        for (const ev of v.events) {
+          for (const n of [ev, ...ev.chord]) {
+            if (!/<fermata\b/.test(n.xml)) continue;
+            const body = n.xml
+              .replace(/<fermata\b[^>]*\/>|<fermata\b[^>]*>[\s\S]*?<\/fermata>/g, '')
+              .replace(/<notations>\s*<\/notations>/, '');
+            edits.push({ at: n.at, end: n.at + n.xml.length, xml: body });
+            dropped++;
+          }
+        }
+      }
+      if (dropped) fixes.push({ part: part.id, measure: m.number, what: '拿掉譜上沒有的延長記號' });
+    }
+  }
+  if (!edits.length) return { xml, fixes };
+  edits.sort((a, b) => b.at - a.at);
+  let out = xml;
+  for (const e of edits) out = out.slice(0, e.at) + e.xml + out.slice(e.end);
+  return { xml: out, fixes };
+}
+
 /** Say in the file that its trills were checked against the PDF (the importer then keeps them). */
 export function markTrillsChecked(xml) {
   const field = '<miscellaneous-field name="legato-trills-checked">yes</miscellaneous-field>';

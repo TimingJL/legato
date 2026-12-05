@@ -676,6 +676,7 @@ export const en: Record<string, string> = {
   "打開我原本的，不用分享的": "Open mine, skip the shared one",
   "已換成分享的版本": "Replaced with the shared version",
   "換成分享的版本（我原本的修改會不見）": "Replace mine with the shared version (my edits will be lost)",
+  "對照原譜：{text}": "Compared with the PDF: {text}",
   "重新檢查：下列地方需要對照原譜確認": "Checked again: check these places against the original",
   "{n} 個小節的拍數": "beats in {n} measures",
   "{n} 個重複的記號": "{n} repeated marks",

@@ -486,7 +486,7 @@ const ARTIC: Record<string, string> = {
   staccatissimo: '!wedge!',
   spiccato: '!wedge!',
   'breath-mark': '!breath!',
-  caesura: anno('//'),
+  caesura: anno('∥'),
   stress: '!accent!',
   unstress: anno('unstress'),
   'soft-accent': '!tenuto!',
@@ -832,7 +832,14 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
 
     // A sung part in treble clef that turns into treble-8 for good is a tenor part
     // whose first "8" the scan missed: those first measures are an octave lower.
-    const octaveFixUntil = new Map<string, number>(); // staff → measure the treble-8 appears
+    // Likewise a treble-8 part that turns into plain treble on some lines and back
+    // (or to the end): the small "8" was missed there, not a real clef change.
+    const octaveDown = new Map<string, Set<number>>(); // staff → measures read an octave too high
+    const lower = (st: string, from: number, to: number) => {
+      const set = octaveDown.get(st) ?? new Set<number>();
+      for (let i = from; i < to; i++) set.add(i);
+      octaveDown.set(st, set);
+    };
     if (guessInstrument(partNames.get(part.getAttribute('id') ?? '') ?? '') === 'choir') {
       const changes = new Map<string, { mi: number; clef: string }[]>();
       measures.forEach((m, mi) => {
@@ -847,8 +854,13 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
       });
       for (const [st, list] of changes) {
         if (list.length === 2 && list[0].clef === 'treble' && list[1].clef === 'treble-8') {
-          octaveFixUntil.set(st, list[1].mi);
+          lower(st, 0, list[1].mi);
           clefs.set(st, 'treble-8');
+        } else if (clefs.get(st) === 'treble-8') {
+          const from = startMeasure.get(st) ?? 0;
+          list.forEach((c, i) => {
+            if (c.clef === 'treble' && c.mi > from) lower(st, c.mi, list[i + 1]?.mi ?? measures.length);
+          });
         }
       }
     }
@@ -958,7 +970,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
             for (const c of children(el, 'clef')) {
               const s = c.getAttribute('number') ?? '1';
               const name = clefName(c);
-              if (curClef.get(s) === name || mi <= (startMeasure.get(s) ?? 0) || octaveFixUntil.has(s)) continue;
+              if (curClef.get(s) === name || mi <= (startMeasure.get(s) ?? 0) || (octaveDown.has(s) && name.startsWith('treble'))) continue;
               curClef.set(s, name);
               if (mi > 0) staffInline.set(s, [...(staffInline.get(s) ?? []), `[K:clef=${name}]`]);
             }
@@ -1076,7 +1088,7 @@ export function musicXmlToLegato(xml: string, fallbackTitle = tr("匯入的譜")
                 print: !!child(el, 'accidental'),
               };
               if (transpose.chromatic) pitch = transposePitch(pitch, { diatonic: transpose.diatonic, chromatic: transpose.chromatic });
-              if (mi < (octaveFixUntil.get(staff) ?? -1)) pitch.octave -= 1;
+              if (octaveDown.get(staff)?.has(mi)) pitch.octave -= 1;
             }
             const ties = children(el, 'tie').map((t) => t.getAttribute('type'));
             const notations = child(el, 'notations');

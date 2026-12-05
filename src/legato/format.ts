@@ -78,9 +78,14 @@ export interface RenderOptions {
 
 const CLEFS = new Set(['treble', 'bass', 'alto', 'tenor', 'treble-8', 'bass-8', 'perc']);
 
+/** Cut at `//`, but not inside quoted text (`"^//"` is a mark, not a comment). */
 function stripComment(line: string): string {
-  const i = line.indexOf('//');
-  return i >= 0 ? line.slice(0, i) : line;
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '"') quoted = !quoted;
+    else if (!quoted && line[i] === '/' && line[i + 1] === '/') return line.slice(0, i);
+  }
+  return line;
 }
 
 export function parseLegato(src: string, opts: RenderOptions = {}): ParseResult {
