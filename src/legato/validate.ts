@@ -36,6 +36,8 @@ export function checkScore(src: string): ScoreIssue[] {
 
   // Sum note/rest durations between bar lines, per voice.
   const perVoice: number[][] = score.voices.map(() => [0]);
+  // The length each measure should have: the meter can change on the way ([M:2/4]).
+  const meterOf: (number | null)[][] = score.voices.map(() => [expected]);
   // What is sung in each measure, per voice.
   const sung: Bar[][] = score.voices.map(() => [emptyBar()]);
   // The last element of each staff so far (across lines).
@@ -54,6 +56,8 @@ export function checkScore(src: string): ScoreIssue[] {
           tripletMultiplier?: number;
           endTriplet?: boolean;
           startEnding?: string;
+          type?: string;
+          value?: { num: string; den: string }[];
           rest?: unknown;
           pitches?: { pitch: number }[];
           lyric?: { syllable: string }[];
@@ -68,9 +72,15 @@ export function checkScore(src: string): ScoreIssue[] {
           }
           prev = el;
           prevOf.set(si, el);
+          const meters = meterOf[si];
           if (el.el_type === 'bar') {
             bars.push(0);
             marks.push(emptyBar());
+            meters.push(meters[meters.length - 1]);
+          } else if (el.el_type === 'meter') {
+            const v = el.value?.[0];
+            meters[meters.length - 1] =
+              el.type === 'common_time' || el.type === 'cut_time' ? 1 : v ? meterLength(`${v.num}/${v.den}`) : null;
           } else if (el.el_type === 'note') {
             if (el.startTriplet) mult = el.tripletMultiplier ?? 1;
             bars[bars.length - 1] += (el.duration ?? 0) * mult;
@@ -99,8 +109,9 @@ export function checkScore(src: string): ScoreIssue[] {
   perVoice.forEach((raw, vi) => {
     const bars = raw[raw.length - 1] === 0 ? raw.slice(0, -1) : raw;
     counts.push(bars.length);
-    if (expected === null) return;
     bars.forEach((len, i) => {
+      const expected = meterOf[vi][i] ?? null;
+      if (expected === null) return;
       if (Math.abs(len - expected) < 1e-6) return;
       // A short first measure is a pickup; a short last measure completes it.
       if (len < expected && (i === 0 || i === bars.length - 1)) return;

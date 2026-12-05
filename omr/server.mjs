@@ -18,7 +18,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { attachLyrics, parseBbox } from './lyrics.mjs';
 import { checkMeasureNumbers, recordChecks } from './check.mjs';
-import { dropUnprintedFermatas, dropUnprintedTrills, markTrillsChecked, recordFixes, repairRhythm } from './repair.mjs';
+import { dropUnprintedFermatas, dropUnprintedMarks, dropUnprintedTrills, markTrillsChecked, recordFixes, repairRhythm } from './repair.mjs';
 
 const env = (name, fallback) => process.env[name] ?? fallback;
 const PORT = Number(env('PORT', 8080));
@@ -273,7 +273,9 @@ async function refine(job, mxlPath, dir) {
     if (trills.fixes.length) log('refine', job.id, 'trills dropped', trills.fixes.length);
     const fermatas = dropUnprintedFermatas(trills.xml, pages);
     if (fermatas.fixes.length) log('refine', job.id, 'fermatas dropped', fermatas.fixes.length);
-    let next = recordFixes(fermatas.xml, [...repaired.fixes, ...trills.fixes, ...fermatas.fixes]);
+    const marks = dropUnprintedMarks(fermatas.xml, pages);
+    if (marks.fixes.length) log('refine', job.id, 'marks dropped', marks.fixes.length);
+    let next = recordFixes(marks.xml, [...repaired.fixes, ...trills.fixes, ...fermatas.fixes, ...marks.fixes]);
     if (trills.checked) next = markTrillsChecked(next);
     if (pages) {
       const checks = checkMeasureNumbers(next, pages);

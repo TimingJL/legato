@@ -288,6 +288,8 @@ function readParts(xml) {
       if (sysLeft) cursor = pageLeft + Number(sysLeft[1]);
       const width = Number(head.match(/\bwidth="([\d.]+)"/)?.[1]) || 0;
       const measure = {
+        at: bodyAt,
+        body,
         number: head.match(/number="([^"]+)"/)?.[1] ?? String(measures.length + 1),
         implicit: /implicit="yes"/.test(head),
         target: (beats * 4 * divisions) / beatType,
@@ -445,6 +447,117 @@ export function dropUnprintedFermatas(xml, pages) {
         }
       }
       if (dropped) fixes.push({ part: part.id, measure: m.number, what: '拿掉譜上沒有的延長記號' });
+    }
+  }
+  if (!edits.length) return { xml, fixes };
+  edits.sort((a, b) => b.at - a.at);
+  let out = xml;
+  for (const e of edits) out = out.slice(0, e.at) + e.xml + out.slice(e.end);
+  return { xml: out, fixes };
+}
+
+/**
+ * The glyph each note mark is printed with in the usual music fonts (Maestro,
+ * Opus, Petrucci and their kin), as a word of the PDF's text.
+ */
+const MARK_GLYPHS = {
+  accent: ['>'],
+  staccato: ['.'],
+  tenuto: ['-', '_'],
+  staccatissimo: ["'", '<', '|'],
+  spiccato: ["'", '<', '|'],
+  'strong-accent': ['^', 'v'],
+  'breath-mark': [',', "'"],
+  caesura: ['"', '//', '/'],
+  'inverted-mordent': ['m', 'M'],
+  mordent: ['m', 'M'],
+};
+const MARK_NAMES = {
+  accent: '重音', staccato: '斷音', tenuto: '保持音', staccatissimo: '斷音', spiccato: '斷音',
+  'strong-accent': '強重音', 'breath-mark': '換氣記號', caesura: '中斷記號', 'inverted-mordent': '波音', mordent: '波音',
+};
+/** A word made only of music-symbol characters (no letters, digits or Chinese) that holds the glyph. */
+const symbolWord = (text, glyph) => text.length <= 3 && text.includes(glyph) && !/[\p{L}\p{N}]/u.test(text.replace(glyph, ''));
+
+/**
+ * Take out the marks the PDF does not print: on a page whose music font is
+ * text, an accent, dot, line or dynamic is a word there. A note mark needs its
+ * glyph near the note; a dynamic or a pedal mark needs its word on the page.
+ * Scans (no text layer) are left alone.
+ * @param {string} xml
+ * @param {{ width: number, height: number, exact?: boolean, words: { text: string, x: number, y: number, w: number, h: number }[] }[] | null} pages
+ */
+export function dropUnprintedMarks(xml, pages) {
+  if (!pages?.length) return { xml, fixes: [] };
+  const pageWidth = Number(xml.match(/<page-width>([\d.]+)<\/page-width>/)?.[1]) || 0;
+  if (!pageWidth) return { xml, fixes: [] };
+  const edits = [];
+  const fixes = [];
+  for (const part of readParts(xml)) {
+    for (const m of part.measures) {
+      const page = pages[m.page];
+      if (!page?.exact || m.left == null) continue;
+      if (page.words.filter((w) => MUSIC_FONT.test(w.text)).length < 10) continue;
+      const scale = page.width / pageWidth;
+      const onPage = (word) => page.words.some((w) => w.text === word);
+      const dropped = new Set();
+
+      for (const v of m.voices.values()) {
+        for (const ev of v.events) {
+          if (ev.x == null) continue;
+          const x = (m.left + ev.x) * scale;
+          for (const n of [ev, ...ev.chord]) {
+            let body = n.xml;
+            for (const [name, glyphs] of Object.entries(MARK_GLYPHS)) {
+              const re = new RegExp(`<${name}\\b[^>]*/>|<${name}\\b[^>]*>[\\s\\S]*?</${name}>`, 'g');
+              if (!re.test(body)) continue;
+              const near = page.words.some(
+                (w) => glyphs.some((g) => symbolWord(w.text, g)) && w.x <= x + 25 && w.x + w.w >= x - 15,
+              );
+              if (near) continue;
+              body = body.replace(re, '');
+              dropped.add(MARK_NAMES[name]);
+            }
+            // A dynamic written on the note itself.
+            body = body.replace(/<dynamics\b[^>]*>([\s\S]*?)<\/dynamics>/g, (all, inner) => {
+              const names = [...inner.matchAll(/<([a-z]+)\s*\/>/g)].map((d) => d[1]);
+              if (!names.length || names.some(onPage)) return all;
+              dropped.add('力度');
+              return '';
+            });
+            if (body === n.xml) continue;
+            body = body
+              .replace(/<articulations>\s*<\/articulations>/, '')
+              .replace(/<ornaments>\s*<\/ornaments>/, '')
+              .replace(/<notations>\s*<\/notations>/, '');
+            edits.push({ at: n.at, end: n.at + n.xml.length, xml: body });
+          }
+        }
+      }
+
+      for (const d of m.body.matchAll(/<direction\b[\s\S]*?<\/direction>/g)) {
+        const el = d[0];
+        const dyn = [...el.matchAll(/<dynamics\b[^>]*>([\s\S]*?)<\/dynamics>/g)].flatMap((x) =>
+          [...x[1].matchAll(/<([a-z]+)\s*\/>/g)].map((y) => y[1]),
+        );
+        const pedal = /<pedal\b/.test(el);
+        const words = [...el.matchAll(/<words\b[^>]*>([^<]*)<\/words>/g)].map((x) => x[1].trim()).filter(Boolean);
+        const kinds = (dyn.length ? 1 : 0) + (pedal ? 1 : 0) + (words.length ? 1 : 0);
+        if (kinds !== 1 || /<(metronome|rehearsal|segno|coda|wedge|octave-shift)\b/.test(el)) continue;
+        let printed = true;
+        if (dyn.length) printed = dyn.some(onPage);
+        else if (pedal) printed = page.words.some((w) => /^(Ped\.?|¡|\*|‡)$/.test(w.text));
+        // Words are only checked when they are plain letters (rit., a tempo…).
+        else if (words.every((t) => /^[\p{L}\s.]+$/u.test(t))) {
+          const text = page.words.map((w) => w.text).join(' ');
+          printed = words.some((t) => text.includes(t));
+        }
+        if (printed) continue;
+        const at = m.at + (d.index ?? 0);
+        edits.push({ at, end: at + el.length, xml: '' });
+        dropped.add(dyn.length ? '力度' : pedal ? '踏板記號' : '文字');
+      }
+      if (dropped.size) fixes.push({ part: part.id, measure: m.number, what: `拿掉譜上沒有的${[...dropped].join('、')}` });
     }
   }
   if (!edits.length) return { xml, fixes };
