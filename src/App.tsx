@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import abcjs, { type ClickListener, type TuneObject } from 'abcjs';
-import { duplicateVoice, moveVoice, parseLegato, removeVoice, renameVoice, setTranspose, setVoiceAttr, toAbc, type BarNumbers } from './legato/format';
+import { duplicateVoice, moveVoice, parseLegato, removeVoice, renameVoice, setVoiceAttr, toAbc } from './legato/format';
 import { VoiceMenu } from './components/VoiceMenu';
 import { ExternalAi } from './components/ExternalAi';
 import { ExportDialog } from './components/ExportDialog';
@@ -17,7 +17,7 @@ import { notePlace } from './legato/notePlace';
 import { checkScore } from './legato/validate';
 import { recheck } from './legato/recheck';
 import './components/SettingsTabs.css';
-import { keyName, parseKey, transposeTo } from './legato/keys';
+import { keyName, parseKey } from './legato/keys';
 import { DEFAULT_TRANSPOSITION, TRANSPOSITIONS } from './legato/transpositions';
 import {
   actions,
@@ -63,27 +63,14 @@ import * as E from './legato/edit';
 import './App.css';
 import { t as tr } from './i18n';
 import {
-  MIN_BPM,
-  MAX_BPM,
   type Practice,
   DEFAULT_PRACTICE,
-  BARS_KEY,
-  type Layout,
-  LAYOUT_KEY,
-  initialLayout,
   breaksEvery,
-  initialBars,
   DEFAULT_STAFFWIDTH,
-  ZOOM_KEY,
   ZOOM_STEPS,
   PANE_FRACTION_AT_100,
-  type PageWidth,
   SETTINGS_TABS,
-  PAGE_WIDTH_KEY,
   PAGE_MAX_WIDTH,
-  initialPageWidth,
-  initialZoom,
-  stepZoom,
 } from './app/preferences';
 import {
   headerNotes,
@@ -106,6 +93,8 @@ import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import { ScoreBar } from './components/ScoreBar';
 import { SharePanels } from './components/SharePanels';
+import { setConcert, setZoom, useView, zoomBy } from './stores/view';
+import { useScore } from './stores/score';
 import { getSrc, setSrc, updateLibrary, useLibrary } from './stores/library';
 import {
   applyEdit,
@@ -127,7 +116,6 @@ import { useShallow } from 'zustand/react/shallow';
 import {
   setBpmOverride,
   setFollow,
-  setHear,
   setMetroBeats,
   setMetroBpm,
   setPausedAt,
@@ -137,7 +125,6 @@ import {
 } from './stores/playback';
 import {
   clearHighlight,
-  setEvenDynamics,
   halt,
   isPlaying,
   litElements,
@@ -153,7 +140,7 @@ import {
   trackPlace,
   updatePlayContext,
 } from './playback/engine';
-import { closePanel, openPanel, pickSettingsTab, setTheme, toast as showToast, useUi } from './stores/ui';
+import { closePanel, openPanel, pickSettingsTab, toast as showToast, useUi } from './stores/ui';
 
 
 const EMPTY_PARTS: PartScore[] = [];
@@ -163,23 +150,11 @@ export default function App() {
   const lib = useLibrary((s) => s.lib);
   // A library score other than the open one, when exporting from the library.
   const exportOther = useUi((u) => u.exportDoc);
-  const [concert, setConcert] = useState(false);
-  const [barNumbers, setBarNumbers] = useState<BarNumbers>(initialBars);
-  const [layout, setLayout] = useState<Layout>(initialLayout);
+  const { zoom, layout, pageWidth, barNumbers, concert } = useView();
   const panel = useUi((u) => u.open);
   const settingsTab = useUi((u) => u.settingsTab);
-  const [pageWidth, setPageWidthState] = useState<PageWidth>(initialPageWidth);
-  const setPageWidth = (w: PageWidth) => {
-    setPageWidthState(w);
-    try {
-      localStorage.setItem(PAGE_WIDTH_KEY, w);
-    } catch {
-      /* storage unavailable */
-    }
-  };
   // With the "fit the screen" layout: how wide to draw a line (SVG units at 100%).
   const [fitWidth, setFitWidth] = useState(DEFAULT_STAFFWIDTH);
-  const theme = useUi((u) => u.theme);
   const {
     playing,
     pausedAt,
@@ -187,7 +162,6 @@ export default function App() {
     bpmOverride,
     practice,
     hearClick,
-    evenDynamics,
     metroSolo,
     metroBpm,
     metroBeats,
@@ -208,7 +182,6 @@ export default function App() {
   // Notes inside a Shift-drag box, so they can move up or down an octave together.
   // Playback start point (the "caret"), set by clicking a note.
   // Touch screens have no Shift key: the next tap extends the selection instead.
-  const [zoom, setZoom] = useState(initialZoom);
   const [tune, setTune] = useState<TuneObject | null>(null);
   const [importing, setImporting] = useState<string | null>(null);
   const [importProgress, setImportProgress] = useState('');
@@ -307,7 +280,7 @@ export default function App() {
     setModules(next);
   }, [lib.projects]);
 
-  const parsed = useMemo(() => parseLegato(src, { concert, barNumbers }), [src, concert, barNumbers]);
+  const parsed = useScore((s) => s.parsed);
   const notes = useMemo(() => headerNotes(src), [src]);
   const title = scoreTitle(src);
   useEffect(() => {
@@ -319,27 +292,6 @@ export default function App() {
   const origKey = useMemo(() => parseKey(score.key), [score.key]);
   const currentKeyName = origKey ? keyName(origKey.pc + score.transpose, origKey.minor) : score.key;
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(ZOOM_KEY, String(zoom));
-    } catch {
-      /* storage unavailable */
-    }
-  }, [zoom]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(BARS_KEY, barNumbers);
-    } catch {
-      /* storage unavailable */
-    }
-  }, [barNumbers]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(LAYOUT_KEY, String(layout));
-    } catch {
-      /* storage unavailable */
-    }
-  }, [layout]);
   // A shared score that matches one already in the library by title: ask what to do.
   const [shareChoice, setShareChoice] = useState<{
     src: string;
@@ -1804,12 +1756,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [panel.notes]);
 
-  const commitBpm = (value: number) => {
-    if (!Number.isFinite(value)) return;
-    const v = Math.round(Math.max(MIN_BPM, Math.min(MAX_BPM, value)));
-    setBpmOverride(v === score.tempo ? null : v);
-  };
-
   // Always build one row per voice: the stored list can be empty or short
   // (it is reset when switching scores), and a missing row means the defaults.
   const withRows = (prev: Practice[]) => score.voices.map((_, j) => prev[j] ?? DEFAULT_PRACTICE);
@@ -1821,16 +1767,6 @@ export default function App() {
     setPractice((prev) => withRows(prev).map((p, j) => ({ ...p, muted: false, solo: false, volume: j === i ? 1 : 0.2 })));
 
   const resetMix = () => setPractice(() => score.voices.map(() => DEFAULT_PRACTICE));
-
-  const pickKey = (targetPc: number) => {
-    if (!origKey) return;
-    setSrc((s) => setTranspose(s, transposeTo(origKey.pc, targetPc)));
-  };
-
-  const transposeBy = (d: number) => {
-    const next = Math.max(-12, Math.min(12, score.transpose + d));
-    setSrc((s) => setTranspose(s, next));
-  };
 
   const pickInstrument = (i: number, id: string) => {
     const voice = score.voices[i];
@@ -2248,14 +2184,14 @@ export default function App() {
           </div>
           {/* Floating zoom control, bottom-right of the score. */}
           <div className="zoom floating" role="group" aria-label={tr("縮放")}>
-            <button onClick={() => setZoom((z) => stepZoom(z, -1))} disabled={zoom <= ZOOM_STEPS[0]} aria-label={tr("縮小")} title={tr("縮小")}>
+            <button onClick={() => zoomBy(-1)} disabled={zoom <= ZOOM_STEPS[0]} aria-label={tr("縮小")} title={tr("縮小")}>
               −
             </button>
             <button className="zoom-level" onClick={() => setZoom(1)} title={tr("回到 100%")}>
               {Math.round(zoom * 100)}%
             </button>
             <button
-              onClick={() => setZoom((z) => stepZoom(z, 1))}
+              onClick={() => zoomBy(1)}
               disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
               aria-label={tr("放大")}
               title={tr("放大")}
@@ -2495,22 +2431,7 @@ export default function App() {
         </div>
 
         {settingsTab === 'practice' && (
-          <PracticeSettings
-            bpm={bpm}
-            overridden={bpmOverride !== null}
-            onBpm={commitBpm}
-            onResetBpm={() => setBpmOverride(null)}
-            scoreTempo={score.tempo}
-            scoreKey={score.key}
-            origKey={origKey}
-            transpose={score.transpose}
-            transposeBy={transposeBy}
-            pickKey={pickKey}
-            evenDynamics={evenDynamics}
-            setEvenDynamics={setEvenDynamics}
-            hearClick={hearClick}
-            setHear={setHear}
-          />
+          <PracticeSettings />
         )}
 
         {settingsTab === 'voices' && (
@@ -2641,16 +2562,7 @@ export default function App() {
         )}
 
         {settingsTab === 'layout' && (
-          <LayoutSettings
-            theme={theme}
-            setTheme={setTheme}
-            barNumbers={barNumbers}
-            setBarNumbers={setBarNumbers}
-            layout={layout}
-            setLayout={setLayout}
-            pageWidth={pageWidth}
-            setPageWidth={setPageWidth}
-          />
+          <LayoutSettings />
         )}
 
         {settingsTab === 'more' && (

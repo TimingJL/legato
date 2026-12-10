@@ -1,49 +1,28 @@
 // Settings → 播放: practice tempo, key, dynamics, and sounding clicked notes.
-import { useState } from 'react';
-import { keyOptions, type KeyInfo } from '../../legato/keys';
+import { useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { keyOptions, parseKey } from '../../legato/keys';
+import { useScore, transposeBy, transposeToKey } from '../../stores/score';
+import { setBpmOverride, setHear, setPracticeTempo, usePlayback } from '../../stores/playback';
+import { setEvenDynamics } from '../../playback/engine';
 import { MAX_BPM, MIN_BPM } from '../../app/preferences';
 import { t as tr } from '../../i18n';
 
-interface Props {
-  bpm: number;
-  /** The practice tempo differs from the score's. */
-  overridden: boolean;
-  onBpm: (value: number) => void;
-  onResetBpm: () => void;
-  scoreTempo: number;
-  scoreKey: string;
-  origKey: KeyInfo | null;
-  /** Semitones from the original key. */
-  transpose: number;
-  transposeBy: (d: number) => void;
-  pickKey: (pc: number) => void;
-  evenDynamics: boolean;
-  setEvenDynamics: (on: boolean) => void;
-  hearClick: boolean;
-  setHear: (on: boolean) => void;
-}
-
-export function PracticeSettings({
-  bpm,
-  overridden,
-  onBpm,
-  onResetBpm,
-  scoreTempo,
-  scoreKey,
-  origKey,
-  transpose,
-  transposeBy,
-  pickKey,
-  evenDynamics,
-  setEvenDynamics,
-  hearClick,
-  setHear,
-}: Props) {
+export function PracticeSettings() {
+  const { tempo: scoreTempo, key: scoreKey, transpose } = useScore((s) => s.parsed.score);
+  const origKey = useMemo(() => parseKey(scoreKey), [scoreKey]);
+  const { bpmOverride, evenDynamics, hearClick } = usePlayback(
+    useShallow((p) => ({ bpmOverride: p.bpmOverride, evenDynamics: p.evenDynamics, hearClick: p.hearClick })),
+  );
+  const bpm = bpmOverride ?? scoreTempo;
+  const overridden = bpmOverride !== null;
+  const onResetBpm = () => setBpmOverride(null);
+  const pickKey = (pc: number) => origKey && transposeToKey(origKey, pc);
   // What is being typed in the tempo box, until it is committed.
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
   const commit = (value: number) => {
     setBpmDraft(null);
-    onBpm(value);
+    setPracticeTempo(value, scoreTempo);
   };
   return (
     <>

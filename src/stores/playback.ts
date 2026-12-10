@@ -130,3 +130,10 @@ export function setMetroBeats(beats: number): void {
   set({ metroBeats: v });
   remember('legato:metroBeats', String(v));
 }
+
+/** The practice tempo: within limits, and following the score again when set back to its tempo. */
+export function setPracticeTempo(value: number, scoreTempo: number): void {
+  if (!Number.isFinite(value)) return;
+  const v = Math.round(Math.max(20, Math.min(300, value)));
+  set({ bpmOverride: v === scoreTempo ? null : v });
+}

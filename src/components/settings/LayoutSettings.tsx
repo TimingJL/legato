@@ -1,21 +1,15 @@
 // Settings → 版面: language, theme, bar numbers, measures per line, page width.
-import type { BarNumbers } from '../../legato/format';
-import type { ThemeChoice } from '../../legato/theme';
-import { BAR_OPTIONS, LAYOUT_COUNTS, THEME_OPTIONS, type Layout, type PageWidth } from '../../app/preferences';
+import { useShallow } from 'zustand/react/shallow';
+import { setTheme, useUi } from '../../stores/ui';
+import { setBarNumbers, setLayout, setPageWidth, useView } from '../../stores/view';
+import { BAR_OPTIONS, LAYOUT_COUNTS, THEME_OPTIONS, type Layout } from '../../app/preferences';
 import { lang, setLang, t as tr } from '../../i18n';
 
-interface Props {
-  theme: ThemeChoice;
-  setTheme: (t: ThemeChoice) => void;
-  barNumbers: BarNumbers;
-  setBarNumbers: (b: BarNumbers) => void;
-  layout: Layout;
-  setLayout: (l: Layout) => void;
-  pageWidth: PageWidth;
-  setPageWidth: (w: PageWidth) => void;
-}
-
-export function LayoutSettings({ theme, setTheme, barNumbers, setBarNumbers, layout, setLayout, pageWidth, setPageWidth }: Props) {
+export function LayoutSettings() {
+  const theme = useUi((u) => u.theme);
+  const { barNumbers, layout, pageWidth } = useView(
+    useShallow((v) => ({ barNumbers: v.barNumbers, layout: v.layout, pageWidth: v.pageWidth })),
+  );
   return (
     <>
           <section className="setting-group">
