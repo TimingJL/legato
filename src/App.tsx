@@ -20,7 +20,7 @@ import {
   SlidersIcon,
 } from './components/Icons';
 import { findInstrument, instrumentGroups } from './legato/instruments';
-import { Player, type VoiceMix } from './legato/player';
+import { type VoiceMix } from './legato/player';
 import {
   copyShareUrl,
   hasSharedScore,
@@ -65,7 +65,7 @@ import { OMR_URL } from './legato/omr';
 import { measureCount, measureStarts } from './legato/measures';
 import { deleteMeasures, insertScore, joinScores, scoreVoices, spliceScore } from './legato/splice';
 import { loadModules, rememberModule, renameModule, saveModules, type ScoreModule } from './legato/modules';
-import { Metronome, beatsInScore, beatsPerBar, placeAt } from './legato/metronome';
+import { beatsPerBar } from './legato/metronome';
 import { MetronomeDialog } from './components/MetronomeDialog';
 import { PartMenu } from './components/PartMenu';
 import {
@@ -153,17 +153,32 @@ import {
   setEvenDynamics as saveEvenDynamics,
   setFollow,
   setHear,
-  setLoading,
   setLoopRange,
   setMetroBeats,
   setMetroBpm,
-  setMetroSolo,
   setPausedAt,
   setPlace,
-  setPlaying,
   setPractice,
   usePlayback,
 } from './stores/playback';
+import {
+  clearHighlight,
+  clicksWhilePlaying,
+  halt,
+  isPlaying,
+  litElements,
+  pause,
+  play,
+  position,
+  previewNote,
+  runSoloMetronome,
+  setMix,
+  setPlayRange,
+  stop,
+  toggleSoloMetronome,
+  trackPlace,
+  updatePlayContext,
+} from './playback/engine';
 import { closePanel, openPanel, openSettings, pickSettingsTab, toast as showToast, useUi } from './stores/ui';
 
 
@@ -232,10 +247,6 @@ export default function App() {
   // Touch screens have no Shift key: the next tap extends the selection instead.
   const [zoom, setZoom] = useState(initialZoom);
   const [tune, setTune] = useState<TuneObject | null>(null);
-  // While playing: keep scrolling the score to the notes being played.
-  // Playback follows the lit notes unless the listener turns it off.
-  const followRef = useRef(false);
-  followRef.current = follow;
   const [importing, setImporting] = useState<string | null>(null);
   const [importProgress, setImportProgress] = useState('');
   const importAbortRef = useRef<AbortController | null>(null);
@@ -279,18 +290,9 @@ export default function App() {
   const tuneRef = useRef<TuneObject | null>(null);
   // Last selection the view scrolled for: only a move to another note scrolls.
   const scrolledFor = useRef('');
-  const playerRef = useRef<Player | null>(null);
-  const timingRef = useRef<InstanceType<typeof abcjs.TimingCallbacks> | null>(null);
-  const metroRef = useRef<Metronome | null>(null);
-  const clickOnRef = useRef(clickOn);
-  clickOnRef.current = clickOn;
   const partVoicesRef = useRef<number[] | null>(null);
   const partStoreRef = useRef(partStore);
   partStoreRef.current = partStore;
-  const metro = () => (metroRef.current ??= new Metronome());
-  // Notes lit up during playback, per voice: a held note stays lit until that
-  // voice moves on, however much the other voices move meanwhile.
-  const highlighted = useRef(new Map<number, Element[]>());
   // Whether abcjs reported the current click as a click on a note (reset on
   // every press; a click that isn't clears the selection).
   const noteClicked = useRef(false);
@@ -626,18 +628,11 @@ export default function App() {
     return () => ro.disconnect();
   }, [layout, zoom]);
 
-  const player = () => (playerRef.current ??= new Player());
-
-  const clearHighlight = () => {
-    highlighted.current.forEach((els) => els.forEach((e) => e.classList.remove('playing', 'playing-rest')));
-    highlighted.current.clear();
-  };
-
   // Bring the lit notes into view. `onlyIfNeeded`: leave the view alone while they
   // are comfortably visible (used while following, so the page doesn't jitter).
   const scrollToPlaying = useCallback(
     (onlyIfNeeded: boolean) =>
-      scrollToEls([...highlighted.current.values()].flat().filter((e) => e.isConnected), onlyIfNeeded),
+      scrollToEls(litElements(), onlyIfNeeded),
     [],
   );
   /** Bring these score elements into view (the pane, or the page on phones). */
@@ -669,24 +664,6 @@ export default function App() {
     return true;
   };
 
-  // Stop the sound and the highlighting; keeps the paused position.
-  // `keepLit` leaves the current notes lit, to show where playback paused.
-  const halt = useCallback((keepLit = false) => {
-    playerRef.current?.stop();
-    timingRef.current?.stop();
-    metroRef.current?.stop();
-    setMetroSolo(false);
-    if (!keepLit) clearHighlight();
-    setPlaying(false);
-    setLoading(false);
-  }, []);
-
-  // Full stop: the next play starts from the beginning (or the range start).
-  const stop = useCallback(() => {
-    halt();
-    setPausedAt(null);
-  }, [halt]);
-
   const starts = useMemo(() => (tune ? measureStarts(tune) : [0]), [tune]);
   const totalMeasures = measureCount(starts);
   const activeRange =
@@ -699,6 +676,20 @@ export default function App() {
   const rangeWhole = activeRange
     ? { from: starts[activeRange.from - 1], to: starts[activeRange.to] }
     : null;
+  // The playback engine always sees the score as drawn now.
+  updatePlayContext({
+    tune,
+    mix: heardMix,
+    bpm,
+    transpose: score.transpose,
+    writtenOffsets: sheet.offsets,
+    starts,
+    meter: score.meter,
+    evenDynamics,
+    range: rangeWhole,
+    caretWhole: caret?.whole ?? null,
+    scrollToLit: (onlyIfNeeded) => scrollToPlaying(onlyIfNeeded),
+  });
   // Blue selection band over measures; the clicked start note turns blue
   // (in edit mode the edit selection colors it instead).
   useEffect(() => {
@@ -760,10 +751,6 @@ export default function App() {
   }, [tune, silentKey, partVoices]);
 
   // onEnd runs later; read the latest range and loop setting through a ref.
-  const loopRef = useRef({ rangeWhole, loop: loopRange });
-  loopRef.current = { rangeWhole, loop: loopRange };
-  const caretRef = useRef<number | null>(null);
-  caretRef.current = caret?.whole ?? null;
 
   // Switching scores: stop and reset practice settings.
   const scoreId = lib.current.scoreId;
@@ -784,7 +771,7 @@ export default function App() {
       setPartId(null);
       setCustomVoices(null);
     }
-  }, [scoreId, stop]);
+  }, [scoreId]);
 
   // A different part is a different page: stop, and drop a caret that pointed into the old drawing.
   const partSig = partVoices == null ? '*' : partVoices.join(',');
@@ -798,7 +785,7 @@ export default function App() {
     setPausedAt(null);
     setCaret(null);
     setSel(null);
-  }, [partSig, halt]);
+  }, [partSig]);
 
   const choosePart = (id: string | null) => {
     setPartId(id);
@@ -833,105 +820,6 @@ export default function App() {
     chooseVoices(next.map((i) => score.voices[i].name));
   };
 
-  const play = useCallback(
-    async (fromWhole?: number) => {
-      if (!tune) return;
-      // A fresh start (the play button, not a resume or a loop) follows again.
-      const fresh = fromWhole === undefined;
-      const r = loopRef.current.rangeWhole;
-      const from = fromWhole ?? r?.from ?? caretRef.current ?? 0;
-      // Inside (or before) the practice range: stop at its end.
-      const to = r && from < r.to - 1e-9 ? r.to : undefined;
-      halt();
-      setPausedAt(null);
-      setLoading(true);
-      const qpm = bpm;
-      let started: boolean;
-      try {
-        started = await player().play({
-          tune,
-          mix: heardMix,
-          tempo: qpm,
-          transpose: score.transpose,
-          writtenOffsets: sheet.offsets,
-          fromWhole: from,
-          toWhole: to,
-          evenDynamics,
-          onEnd: () => {
-            const { rangeWhole: cur, loop } = loopRef.current;
-            if (loop && cur && to !== undefined) {
-              void playRef.current(cur.from);
-              return;
-            }
-            timingRef.current?.stop();
-            clearHighlight();
-            setPlaying(false);
-          },
-        });
-      } catch (err) {
-        setLoading(false);
-        showToast(tr("載入音色失敗：{message}", { message: (err as Error).message }));
-        return;
-      }
-      // Stopped, or another play started, while the instruments loaded.
-      if (!started) return;
-      setLoading(false);
-      setPlaying(true);
-      if (fresh) setFollow(true);
-      if (clickOnRef.current) {
-        const timeline = player().timeline();
-        if (timeline) {
-          const end = to ?? starts[starts.length - 1] ?? from;
-          metro().follow(
-            timeline.ctx,
-            beatsInScore(starts, score.meter, from, end),
-            (w) => timeline.startedAt + (w - timeline.offsetWhole) * timeline.secPerWhole,
-          );
-        }
-      }
-
-      // abcjs counts this tempo in the meter's beat (a half note in 2/2, a dotted
-      // quarter in 6/8), while the audio counts quarter notes.
-      const beatBpm = qpm / (4 * tune.getBeatLength());
-      const timing = new abcjs.TimingCallbacks(tune, {
-        qpm: beatBpm,
-        eventCallback: (ev) => {
-          if (!ev?.elements) {
-            clearHighlight();
-            return undefined;
-          }
-          // Don't run the highlight past the end of the selection while the audio wraps around.
-          if (to !== undefined && ev.milliseconds >= ((to * 240) / qpm) * 1000 - 5) {
-            clearHighlight();
-            return undefined;
-          }
-          // Each group is one note (or rest) starting now: it replaces what was lit
-          // in its own voice only. Rests light up too, so a resting part can
-          // still see where it is (and count its way to its entry).
-          for (const group of ev.elements) {
-            const first = group[0];
-            if (!first) continue;
-            const v = Number(first.getAttribute('class')?.match(/(?:^|\s)abcjs-v(\d+)/)?.[1] ?? -1);
-            highlighted.current.get(v)?.forEach((e) => e.classList.remove('playing', 'playing-rest'));
-            const cls = first.classList.contains('abcjs-rest') ? 'playing-rest' : 'playing';
-            group.forEach((el) => el.classList.add(cls));
-            highlighted.current.set(v, [...group]);
-          }
-          if (followRef.current) scrollToPlaying(true);
-          return undefined;
-        },
-      });
-      // The constructor rounds qpm down to a whole number (66.7 → 66 in 6/8), which drifts.
-      if (!Number.isInteger(beatBpm)) {
-        (timing as unknown as { qpm: number }).qpm = beatBpm;
-        timing.replaceTarget(tune);
-      }
-      timingRef.current = timing;
-      const fromSeconds = (from * 240) / qpm;
-      window.setTimeout(() => timing.start(fromSeconds, 'seconds'), player().leadIn() * 1000);
-    },
-    [tune, heardMix, bpm, score.meter, score.transpose, sheet.offsets, starts, halt, scrollToPlaying, evenDynamics],
-  );
 
   // Scrolling the score by hand stops following. Looking around before play
   // does not, so the next playback still starts by following.
@@ -945,22 +833,14 @@ export default function App() {
       window.removeEventListener('touchmove', off);
     };
   }, [follow, playing]);
-  const playRef = useRef(play);
-  playRef.current = play;
 
   // Switching dynamics while playing: carry on from the same spot with the new loudness.
   useEffect(() => {
     if (!dynamicsSwitched.current) return;
     dynamicsSwitched.current = false;
-    if (playing) void playRef.current(playerRef.current?.position() ?? 0);
+    if (playing) void play(position());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [evenDynamics]);
-
-  const pause = () => {
-    const pos = playerRef.current?.position() ?? 0;
-    halt(true);
-    setPausedAt(pos);
-  };
 
   // Click: put the caret on the note. Shift+click (or the touch "extend" button):
   // select whole measures from the caret's measure to the clicked one.
@@ -988,17 +868,17 @@ export default function App() {
       const sel = { from: Math.min(caret.measure, measure), to: Math.max(caret.measure, measure) };
       setRange(sel);
       setExtendNext(false);
-      loopRef.current = { ...loopRef.current, rangeWhole: { from: starts[sel.from - 1], to: starts[sel.to] } };
-      if (playerRef.current?.playing) void play(starts[sel.from - 1]);
+      setPlayRange({ from: starts[sel.from - 1], to: starts[sel.to] });
+      if (isPlaying()) void play(starts[sel.from - 1]);
       return;
     }
     setCaret({ whole, measure, startChar });
     setRange(null);
     setExtendNext(false);
-    loopRef.current = { ...loopRef.current, rangeWhole: null };
+    setPlayRange(null);
     setPausedAt(null);
     clearHighlight();
-    if (playerRef.current?.playing) void play(whole);
+    if (isPlaying()) void play(whole);
   };
 
   const clearSelection = () => {
@@ -1019,7 +899,7 @@ export default function App() {
     setCaret(null);
     setExtendNext(false);
     setRange({ from, to });
-    loopRef.current = { ...loopRef.current, rangeWhole: { from: starts[from - 1], to: starts[to] } };
+    setPlayRange({ from: starts[from - 1], to: starts[to] });
     // After the dialog closes and the range is drawn.
     window.setTimeout(() => {
       const svg = scoreRef.current?.querySelector('svg');
@@ -1159,7 +1039,7 @@ export default function App() {
   emptyClickRef.current = () => {
     if (range || extendNext) {
       clearSelection();
-      loopRef.current = { ...loopRef.current, rangeWhole: null };
+      setPlayRange(null);
     }
     if (caret) setCaret(null);
     if (curSel) setSel(null);
@@ -1301,7 +1181,7 @@ export default function App() {
           setCaret(null);
           setSel(null);
           setExtendNext(false);
-          loopRef.current = { ...loopRef.current, rangeWhole: null };
+          setPlayRange(null);
         }
       } else {
         let from = Infinity;
@@ -1378,19 +1258,19 @@ export default function App() {
       // Sound every drum on the beat.
       for (const st of E.stepsOf(envNow, at)) {
         const d = drumByStep(st);
-        if (d) void player().preview(at.voice, inst, d.gm).catch(() => {});
+        if (d) previewNote(at.voice, inst, d.gm);
       }
       return;
     }
     const shift = envNow.parsed.score.transpose;
     const pitches = E.pitchesOf(envNow, at);
     if (pitches.length) {
-      for (const p of pitches) void player().preview(at.voice, inst, E.midiOf(p.d, p.alter) + shift).catch(() => {});
+      for (const p of pitches) previewNote(at.voice, inst, E.midiOf(p.d, p.alter) + shift);
       return;
     }
     const midi = E.pitchOf(envNow, at);
     if (midi === null) return;
-    void player().preview(at.voice, inst, midi + shift).catch(() => {});
+    previewNote(at.voice, inst, midi + shift);
   };
 
   /** Apply an edit: record undo, update the text, select, and sound the note. */
@@ -1448,7 +1328,7 @@ export default function App() {
     // Shift it adds or removes that key in the selected chord.
     piano: (midi: number, chord: boolean) => {
       const inst = score.voices[curSel?.voice ?? 0]?.instrument ?? 'piano';
-      if (!playing) void player().preview(curSel?.voice ?? 0, inst, midi).catch(() => {});
+      if (!playing) previewNote(curSel?.voice ?? 0, inst, midi);
       if (!curSel) {
         showToast(tr("先點一個音，或按「＋」新增一個音"));
         return;
@@ -1472,7 +1352,7 @@ export default function App() {
       const p = E.pitchAtStep(ev, curSel, d);
       const r = E.toggleChordPitch(ev, curSel, p, inputDur);
       apply(r);
-      if (r && !playing) void player().preview(curSel.voice, score.voices[curSel.voice]?.instrument ?? 'piano', E.midiOf(p.d, p.alter) + score.transpose).catch(() => {});
+      if (r && !playing) previewNote(curSel.voice, score.voices[curSel.voice]?.instrument ?? 'piano', E.midiOf(p.d, p.alter) + score.transpose);
     },
     // "+" adds a blank note after the selection (or at the end) and selects it.
     add: () => {
@@ -1916,7 +1796,7 @@ export default function App() {
 
   // Live mixer changes.
   useEffect(() => {
-    playerRef.current?.setMix(mix);
+    setMix(mix);
   }, [mix]);
 
   // Tempo change while playing: continue from the current spot at the new tempo.
@@ -1924,72 +1804,28 @@ export default function App() {
   useEffect(() => {
     if (bpmRef.current === bpm) return;
     bpmRef.current = bpm;
-    if (playerRef.current?.playing) void play(playerRef.current.position());
-  }, [bpm, play]);
+    if (isPlaying()) void play(position());
+  }, [bpm]);
 
-  useEffect(() => {
-    if (!metroSolo) return;
-    let cancel = false;
-    void player().output().then((ctx) => {
-      if (cancel || playerRef.current?.playing) return;
-      metro().alone(ctx, metroBpm, metroBeats);
-    });
-    return () => {
-      cancel = true;
-    };
-  }, [metroSolo, metroBpm, metroBeats]);
+  // The metronome on its own: start it, and restart it when its tempo or beats change.
+  useEffect(() => (metroSolo ? runSoloMetronome(metroBpm, metroBeats) : undefined), [metroSolo, metroBpm, metroBeats]);
 
+  // The measure and beat shown in the top bar.
   useEffect(() => {
     if (!playing && !metroSolo) {
       setPlace(null);
       return;
     }
-    let frame = 0;
-    const tick = () => {
-      const next = playing
-        ? placeAt(playerRef.current?.position() ?? 0, starts, score.meter)
-        : metroRef.current?.soloPlace();
-      if (next) setPlace(next);
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [playing, metroSolo, starts, score.meter]);
+    return trackPlace();
+  }, [playing, metroSolo]);
 
   const setClicks = (next: boolean) => {
     setClickOn(next);
-    if (!playing) return;
-    if (!next) {
-      metro().stop();
-      return;
-    }
-    const timeline = player().timeline();
-    if (!timeline) return;
-    const from = player().position();
-    const end = toOf(from);
-    metro().follow(
-      timeline.ctx,
-      beatsInScore(starts, score.meter, from, end),
-      (w) => timeline.startedAt + (w - timeline.offsetWhole) * timeline.secPerWhole,
-    );
+    clicksWhilePlaying(next);
   };
+  const toggleSolo = toggleSoloMetronome;
 
-  const toggleSolo = () => {
-    if (metroSolo) {
-      metro().stop();
-      setMetroSolo(false);
-      return;
-    }
-    if (playing) halt();
-    setMetroSolo(true);
-  };
-
-  const toOf = (from: number) => {
-    const rangeEnd = loopRef.current.rangeWhole;
-    return rangeEnd && from < rangeEnd.to - 1e-9 ? rangeEnd.to : (starts[starts.length - 1] ?? from);
-  };
-
-  useEffect(() => () => stop(), [stop]);
+  useEffect(() => () => stop(), []);
 
   const closePatch = () => {
     modulesOpenRef.current = false;
