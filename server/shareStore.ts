@@ -26,7 +26,7 @@ const ACCESS = process.env.BLOB_ACCESS === 'public' ? 'public' : 'private';
 // Connected to a Vercel project, a store gives its functions BLOB_STORE_ID and
 // the SDK signs in with the deployment's own OIDC token; a read-write token
 // (BLOB_READ_WRITE_TOKEN) works too, e.g. from outside Vercel.
-const useBlob = () => !!(process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN);
+const blobEnabled = () => !!(process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN);
 const pathOf = (id: string) => `scores/${id}.txt`;
 
 export function isShareId(id: string): boolean {
@@ -51,7 +51,7 @@ export async function saveScore(
   const id = shareId(createHash('sha256').update(src).digest('base64url'), expiresAt);
   // Blob deletes it by itself a day after the link closes (whole days, 1 at least).
   const ttlDays = Math.min(730, Math.max(1, Math.ceil((expiresAt - Date.now()) / DAY) + 1));
-  if (useBlob()) {
+  if (blobEnabled()) {
     const { head, put, BlobNotFoundError } = await import('@vercel/blob');
     try {
       await head(pathOf(id));
@@ -86,7 +86,7 @@ export async function loadScore(id: string, { allowLocal }: { allowLocal: boolea
   if (!isShareId(id)) return null;
   const closes = expiryOf(id);
   if (closes !== null && Date.now() > closes) throw new ShareError(410, '這個分享連結已經過期了，請對方重新分享一次。');
-  if (useBlob()) {
+  if (blobEnabled()) {
     const { get } = await import('@vercel/blob');
     const found = await get(pathOf(id), { access: ACCESS }).catch(() => null);
     if (!found || found.statusCode !== 200) return null;

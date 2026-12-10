@@ -105,7 +105,7 @@ export const EXTERNAL_PROMPT = externalPrompt();
  * break); none of these backslashes belong to the score.
  */
 export function unescapeMarkdown(text: string): string {
-  if (!/\\[#<>*_\[\]]|\\\r?\n/.test(text)) return text;
+  if (!/\\[#<>*_[\]]|\\\r?\n/.test(text)) return text;
   return text
     .replace(/\\(\r?\n)/g, '$1')
     .replace(/\\$/gm, '')

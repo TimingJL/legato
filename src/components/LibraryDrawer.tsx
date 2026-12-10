@@ -1,6 +1,9 @@
+import { openExport, usePanel } from '../stores/ui';
 import { useEffect, useState } from 'react';
 import { Drawer } from './Drawer';
-import { actions, scoreTitle, type Library } from '../legato/library';
+import { actions, scoreTitle } from '../legato/library';
+import { updateLibrary, useLibrary } from '../stores/library';
+import { importScoreFile, useImporter } from '../stores/importer';
 import { OMR_URL } from '../legato/omr';
 import { ImportDialog } from './ImportDialog';
 import './LibraryDrawer.css';
@@ -9,31 +12,30 @@ import { t as tr } from '../i18n';
 
 const CONTACT_NAME = 'Taiming';
 const CONTACT_EMAIL = 'eefozeo@gmail.com';
-export function LibraryDrawer(props: {
-  open: boolean;
-  onClose: () => void;
-  lib: Library;
-  setLib: (fn: (lib: Library) => Library) => void;
-  /** Import a text score, PDF, or image into the current project. */
-  onImport: (file: File) => void;
-  /** Open the download / export dialog for a score. */
-  onExport: (doc: { id: string; src: string }) => void;
-  importing: boolean;
-}) {
+/** The library: projects and scores in this browser, import, and export. */
+export function LibraryDrawer() {
+  const [isOpen, close] = usePanel('library');
+  const importing = useImporter((s) => s.importing !== null);
+  /** Export a score: the open one exports with its practice range and tempo. */
+  const exportScore = (doc: { id: string; src: string }) => {
+    close();
+    openExport(doc.id === useLibrary.getState().lib.current.scoreId ? null : doc);
+  };
   const [importOpen, setImportOpen] = useState(false);
-  const { lib, setLib } = props;
+  const lib = useLibrary((s) => s.lib);
+  const setLib = updateLibrary;
   // A file dropped anywhere is imported by the page itself, which closes the
   // library; the import window goes with it.
   useEffect(() => {
-    if (!props.open) setImportOpen(false);
-  }, [props.open]);
+    if (!isOpen) setImportOpen(false);
+  }, [isOpen]);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
 
   const open = (projectId: string, scoreId: string) => {
     setLib((l) => actions.open(l, projectId, scoreId));
-    props.onClose();
+    close();
   };
 
   // Two-step delete: first click arms, second click deletes.
@@ -57,15 +59,15 @@ export function LibraryDrawer(props: {
     );
 
   return (
-    <Drawer side="left" open={props.open} onClose={props.onClose} title={tr("譜庫")}>
+    <Drawer side="left" open={isOpen} onClose={close} title={tr("譜庫")}>
       <div className="import-row">
         <button
           className="import"
           onClick={() => setImportOpen(true)}
-          disabled={props.importing}
+          disabled={importing}
         >
-          <span>{props.importing ? tr("辨識中…") : tr("⬆ 匯入檔案")}</span>
-          {!props.importing && <span className="import-ext">.legato.txt .abc .mxl .pdf .jpg</span>}
+          <span>{importing ? tr("辨識中…") : tr("⬆ 匯入檔案")}</span>
+          {!importing && <span className="import-ext">.legato.txt .abc .mxl .pdf .jpg</span>}
         </button>
         <button
           className={`icon${help ? ' on' : ''}`}
@@ -82,8 +84,8 @@ export function LibraryDrawer(props: {
         onClose={() => setImportOpen(false)}
         onFile={(file) => {
           setImportOpen(false);
-          props.onImport(file);
-          props.onClose();
+          importScoreFile(file);
+          close();
         }}
       />
       <p className="drawer-note privacy-note">
@@ -145,7 +147,7 @@ export function LibraryDrawer(props: {
                   </button>
                   <button
                     className="ghost small"
-                    onClick={() => props.onExport({ id: s.id, src: s.src })}
+                    onClick={() => exportScore({ id: s.id, src: s.src })}
                     title={tr("下載或匯出這份譜")}
                   >
                     ⬇
@@ -159,7 +161,7 @@ export function LibraryDrawer(props: {
             className="link add"
             onClick={() => {
               setLib((l) => actions.addScore(l, p.id));
-              props.onClose();
+              close();
             }}
           >
             {tr("＋ 新的譜")}

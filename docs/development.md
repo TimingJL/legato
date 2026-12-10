@@ -98,12 +98,36 @@
 
 ## 已知的限制與接下來想做的
 
-- **`App.tsx` 太大**（約 4,000 行）：播放、編輯、譜庫、匯出的狀態都在同一個元件。打算拆成 `usePlayback`、`useScoreEditor`、`useLibrary` 這樣的 hooks。
-- **還沒有自動化測試**：拍數計算、編輯指令、MusicXML 匯入、符槓規則都是純函式，最適合先補測試，再拆 `App.tsx`。
-- **沒有 CI**：之後加 GitHub Actions，跑 lint、型別檢查和測試。
+- **`ScoreView.tsx` 還很大**（約 1,300 行）：畫譜、點擊、拖曳框選、選取外框、全域快捷鍵都在裡面。下一步把畫譜（abcjs 繪製與疊圖）和指標互動（點擊、拖曳、框選）各拆成一個 hook。這部分跟畫面座標、計時緊密相關，要先補端對端測試再動。
+- **測試以邏輯和 store 為主**：編輯指令、拍數檢查、符槓、匯入匯出，以及每個 store（譜庫、編輯、播放、分部譜、匯入、介面）都有單元測試；畫面互動和播放還沒有自動測試，之後考慮用 Playwright 補幾條主要流程。
 - **資料只在一台裝置上**：如果要跨裝置同步，需要帳號和後端，跟「不用註冊」的取捨要再想。
 
 ## 架構
+
+### 狀態放在哪裡
+
+狀態依「誰擁有這份資料」分成幾個 store（[Zustand](https://github.com/pmndrs/zustand)），元件需要什麼就自己讀，不由 App 一層層往下傳。動作是一般的函式，可以在元件外呼叫（例如播放結束時、匯入完成時）。
+
+| Store | 擁有什麼 |
+|---|---|
+| `stores/library.ts` | 所有專案和譜、目前打開的譜；自動存檔、跟其他分頁同步 |
+| `stores/score.ts` | 打開的譜解析後的樣子（聲部、調、速度、要畫的 ABC）；文字或顯示方式改了才重新解析 |
+| `stores/editor.ts` | 選取的音、播放起點、練習範圍、框選的音、編輯模式、復原紀錄；所有改譜都經過 `applyEdit` |
+| `stores/playback.ts` | 播放中、暫停位置、練習速度、各聲部音量、循環、節拍器 |
+| `stores/parts.ts` | 分部譜（只看某幾部），每份譜各自記得 |
+| `stores/view.ts` | 縮放、每行幾小節、頁寬、小節數、實際音高 |
+| `stores/sheet.ts` | 畫在畫面上的譜（abcjs 的 tune、每小節位置）和練習範圍 |
+| `stores/importer.ts` | 匯入、辨識、用匯入修正、聲部對應、模組、拖曳檔案 |
+| `stores/share.ts` | 分享選單、連結、QR Code、收到分享的譜 |
+| `stores/ui.ts` | 哪個面板打開、設定分頁、主題、toast |
+
+Store 之間的連動用訂閱，不互相傳 setter：例如換一份譜時，編輯 store 自己清掉選取和復原紀錄，分部譜 store 自己換成那份譜上次看的聲部。這些訂閱在 `main.tsx` 啟動時接上（`connect…`）。
+
+播放器、節拍器和亮音是音訊節點和計時器，不放在 React 裡：`playback/engine.ts` 是一般模組，讀 playback store 的開關來決定怎麼播。編輯指令（`editing/commands.ts`）在執行的當下才讀 store，所以不會拿到舊的畫面狀態。
+
+`App.tsx` 只負責版面：上方工具列、`ScoreView`、各種面板和對話框。
+
+### 檔案
 
 | 檔案 | 用途 |
 |---|---|
@@ -127,6 +151,16 @@
 | `src/legato/importer.ts`、`prompt.ts` | 匯入流程、給 AI 的轉譜提示詞與回覆解析 |
 | `src/legato/library.ts`、`share.ts` | 譜庫儲存、分享連結 |
 | `src/components/` | 工具列、聲部選單、抽屜、譜庫、匯出、分享、外部 AI 轉換 |
+| `src/components/ScoreView.tsx` | 畫譜、點擊、拖曳框選、選取外框、快捷鍵、編輯工具列、鋼琴、聲部選單 |
+| `src/components/TopBar.tsx`、`ScoreBar.tsx` | 上方工具列；譜上方的選取狀態與按鈕 |
+| `src/components/settings/` | 設定抽屜和四個分頁 |
+| `src/components/dialogs/` | 提醒、聲部對應、辨識方式、分享衝突 |
+| `src/playback/engine.ts` | 播放、暫停、亮音、節拍器 |
+| `src/editing/commands.ts` | 編輯指令和編輯模式的按鍵 |
+| `src/app/history.ts` | 復原／重做：存整份文字和選取，最多 200 步 |
+| `src/app/voices.ts`、`scoreFixes.ts` | 聲部的樂器、音量、刪除／複製／移動；修正拍數、重新檢查 |
+| `src/app/hooks.ts` | `useMediaQuery`（手機版面） |
+| `src/app/preferences.ts`、`headerNotes.ts`、`patch.ts` | 設定的預設值與選項、譜最上面的提醒、取代／插入小節的表單 |
 | `src/i18n/` | 中文、英文介面 |
 | `api/` | Vercel Functions：短網址分享（`share.ts`）、分享頁的標題與預覽圖（`page.ts`、`og.ts`） |
 | `server/` | 照片辨識服務（Vite 外掛） |
@@ -140,7 +174,14 @@
 npm install
 npm run dev      # http://localhost:5173
 npm run build    # 輸出到 dist/
+npm test         # 單元測試（Vitest）
+npm run lint
+npm run typecheck
 ```
+
+每次 push 和 pull request，GitHub Actions 會跑 lint、型別檢查、測試和 build（`.github/workflows/ci.yml`）。
+
+測試放在被測的檔案旁邊（`*.test.ts`）。需要 `DOMParser` 的測試（MusicXML）在檔案開頭標 `// @vitest-environment jsdom`。
 
 **PDF／照片自動辨識**（選用）：把 `.env.example` 複製成 `.env`，填入 `ANTHROPIC_API_KEY`，重新啟動 `npm run dev`。辨識服務是 Vite 開發伺服器上的 `POST /api/recognize`，模型設定在 `server/recognize.ts` 開頭。部署成靜態網站時不會有這個服務，匯入照片會提示改用「用 ChatGPT／Gemini 轉換照片」。
 

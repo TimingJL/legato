@@ -1,3 +1,4 @@
+import { usePanel } from '../stores/ui';
 // Convert a photo or PDF with the person's own AI chat (ChatGPT, Gemini,
 // Claude): copy our transcription prompt, open the chat, then paste the reply
 // back here. Costs us nothing and needs no API key. The chat sites don't let
@@ -18,11 +19,10 @@ const CHATS = [
 ];
 
 export function ExternalAi(props: {
-  open: boolean;
-  onClose: () => void;
   /** Add the converted score to the library. */
   onCreate: (text: string, message: string) => void;
 }) {
+  const [isOpen, close] = usePanel('externalAi');
   const [copied, setCopied] = useState<string | null>(null);
   const [reply, setReply] = useState('');
   const [error, setError] = useState('');
@@ -62,11 +62,11 @@ export function ExternalAi(props: {
     setReply('');
     setError('');
     setCopied(null);
-    props.onClose();
+    close();
   };
 
   return (
-    <Drawer side="right" open={props.open} onClose={props.onClose} title={tr("用 AI 把照片轉成譜")}>
+    <Drawer side="right" open={isOpen} onClose={close} title={tr("用 AI 把照片轉成譜")}>
       <ol className="ext-steps">
         <li>
           <h3>{tr("要轉哪些部分")}</h3>
