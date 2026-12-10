@@ -42,7 +42,7 @@ import { recheck } from './legato/recheck';
 import { MoreMenu } from './components/MoreMenu';
 import { ScoreToolsMenu } from './components/ScoreToolsMenu';
 import './components/SettingsTabs.css';
-import { keyName, keyOptions, parseKey, transposeTo } from './legato/keys';
+import { keyName, parseKey, transposeTo } from './legato/keys';
 import { DEFAULT_TRANSPOSITION, TRANSPOSITIONS } from './legato/transpositions';
 import {
   actions,
@@ -54,7 +54,7 @@ import {
   scoreTitle,
   type Library,
 } from './legato/library';
-import { downloadScore, fileTitle } from './legato/download';
+import { fileTitle } from './legato/download';
 import { Drawer } from './components/Drawer';
 import { ModuleRail } from './components/ModuleRail';
 import {
@@ -93,238 +93,57 @@ import { fixWrappedFields } from './legato/abcFix';
 import * as E from './legato/edit';
 import './App.css';
 import { lang, setLang, t as tr } from './i18n';
+import {
+  MIN_BPM,
+  storedNum,
+  MAX_BPM,
+  type Practice,
+  DEFAULT_PRACTICE,
+  BARS_KEY,
+  type Layout,
+  LAYOUT_KEY,
+  initialLayout,
+  breaksEvery,
+  initialBars,
+  DEFAULT_STAFFWIDTH,
+  ZOOM_KEY,
+  ZOOM_STEPS,
+  PANE_FRACTION_AT_100,
+  type PageWidth,
+  type SettingsTab,
+  SETTINGS_TABS,
+  SETTINGS_TAB_KEY,
+  initialSettingsTab,
+  PAGE_WIDTH_KEY,
+  PAGE_MAX_WIDTH,
+  initialPageWidth,
+  initialZoom,
+  stepZoom,
+} from './app/preferences';
+import {
+  headerNotes,
+  dropHeaderNote,
+  isBeatNote,
+  dropHeaderNotes,
+} from './app/headerNotes';
+import {
+  patchJob,
+  type PatchJob,
+  type VoiceMapPrompt,
+  clefLabel,
+  patchWhere,
+} from './app/patch';
+import { useHistory } from './app/history';
+import { useMediaQuery, useStoredChoice } from './app/hooks';
+import { LayoutSettings } from './components/settings/LayoutSettings';
+import { PracticeSettings } from './components/settings/PracticeSettings';
+import { SourceSettings } from './components/settings/SourceSettings';
 
 
-const MIN_BPM = 20;
-
-function storedNum(key: string, fallback: number, min: number, max: number): number {
-  const n = Number(localStorage.getItem(key));
-  return Number.isFinite(n) && n >= min && n <= max ? Math.round(n) : fallback;
-}
-function storedChoice<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
-  const value = localStorage.getItem(key);
-  return (allowed as readonly string[]).includes(value ?? '') ? (value as T) : fallback;
-}
-const MAX_BPM = 300;
-
-interface Practice {
-  volume: number;
-  muted: boolean;
-  solo: boolean;
-}
-const DEFAULT_PRACTICE: Practice = { volume: 0.8, muted: false, solo: false };
 const EMPTY_PARTS: PartScore[] = [];
 
 function initialLibrary(): Library {
   return loadLibrary();
-}
-
-const THEME_OPTIONS: { id: ThemeChoice; label: string }[] = [
-  { id: 'system', label: tr("自動") },
-  { id: 'light', label: tr("淺色") },
-  { id: 'dark', label: tr("深色") },
-];
-
-const BARS_KEY = 'legato:barnumbers';
-const BAR_OPTIONS: { id: BarNumbers; label: string }[] = [
-  { id: 'every', label: tr("每小節") },
-  { id: 'line', label: tr("每行開頭") },
-  { id: 'none', label: tr("不顯示") },
-];
-
-// How measures are laid out in lines: fit the screen, as the text is written, or N per line.
-type Layout = 'auto' | 'source' | number;
-const LAYOUT_KEY = 'legato:layout';
-const LAYOUT_COUNTS = [2, 3, 4, 5, 6, 8];
-function initialLayout(): Layout {
-  try {
-    const v = localStorage.getItem(LAYOUT_KEY);
-    if (v === 'source') return v;
-    if (LAYOUT_COUNTS.includes(Number(v))) return Number(v);
-  } catch {
-    /* storage unavailable */
-  }
-  return 'auto';
-}
-/** abcjs `lineBreaks`: break after every `n`th measure (0-based measure indexes). */
-const breaksEvery = (n: number) => Array.from({ length: 2000 }, (_, i) => (i + 1) * n - 1);
-
-function initialBars(): BarNumbers {
-  try {
-    const v = localStorage.getItem(BARS_KEY);
-    if (v === 'every' || v === 'line' || v === 'none') return v;
-  } catch {
-    /* storage unavailable */
-  }
-  return 'every';
-}
-
-// Where people can reach the maker (shown in the settings drawer).
-
-// abcjs's default line width (px); wider when a line's content needs more.
-const DEFAULT_STAFFWIDTH = 740;
-
-// Zoom levels. 100% shows the score at half the pane's width; the rest scale from there.
-const ZOOM_KEY = 'legato:zoom-v2';
-const ZOOM_STEPS = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
-const PANE_FRACTION_AT_100 = 0.5;
-/**
- * How wide a "fit the screen" page gets, in CSS pixels: centred, a comfortable
- * reading width; full, the whole window (up to where lines get hard to follow).
- */
-type PageWidth = 'center' | 'full';
-
-/** The settings drawer is split into tabs: playing, the voices, how the page looks, the source text. */
-type SettingsTab = 'practice' | 'voices' | 'layout' | 'more';
-const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
-  { id: 'practice', label: tr("播放") },
-  { id: 'voices', label: tr("聲部") },
-  { id: 'layout', label: tr("版面") },
-  { id: 'more', label: tr("原始文字") },
-];
-const SETTINGS_TAB_KEY = 'legato:settings-tab';
-function initialSettingsTab(): SettingsTab {
-  try {
-    const v = localStorage.getItem(SETTINGS_TAB_KEY);
-    return SETTINGS_TABS.some((t) => t.id === v) ? (v as SettingsTab) : 'practice';
-  } catch {
-    return 'practice';
-  }
-}
-const PAGE_WIDTH_KEY = 'legato:page-width';
-const PAGE_MAX_WIDTH: Record<PageWidth, number> = { center: 1100, full: 1800 };
-function initialPageWidth(): PageWidth {
-  try {
-    return localStorage.getItem(PAGE_WIDTH_KEY) === 'full' ? 'full' : 'center';
-  } catch {
-    return 'center';
-  }
-}
-
-function initialZoom(): number {
-  try {
-    const v = Number(localStorage.getItem(ZOOM_KEY));
-    if (ZOOM_STEPS.includes(v)) return v;
-  } catch {
-    /* storage unavailable */
-  }
-  return 1;
-}
-
-function stepZoom(z: number, dir: 1 | -1): number {
-  const i = ZOOM_STEPS.findIndex((s) => s >= z - 1e-9);
-  const at = i < 0 ? ZOOM_STEPS.length - 1 : i;
-  return ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, at + dir))];
-}
-
-/** Plain-language notes at the top of a score (`// …`), before the title. */
-function headerNotes(src: string): string[] {
-  const notes: string[] = [];
-  for (const raw of src.split('\n')) {
-    const line = raw.trim();
-    if (!line) {
-      if (notes.length) break;
-      continue;
-    }
-    if (!line.startsWith('//')) break;
-    const text = line.replace(/^\/\/\s*/, '').trim();
-    if (text) notes.push(text);
-  }
-  return notes;
-}
-
-/** The text without one of the leading `//` reminder lines (matched by its text). */
-function dropHeaderNote(src: string, keep: (text: string) => boolean): string {
-  const lines = src.split('\n');
-  let i = 0;
-  while (i < lines.length && !lines[i].trim()) i++;
-  const out = lines.slice(0, i);
-  for (; i < lines.length && lines[i].trim().startsWith('//'); i++) {
-    if (keep(lines[i].trim().replace(/^\/\/\s*/, '').trim())) out.push(lines[i]);
-  }
-  return [...out, ...lines.slice(i)].join('\n');
-}
-
-/** A reminder that a measure has the wrong number of beats (it can be fixed in place). */
-const isBeatNote = (text: string) => /第\s*\d+\s*小節是\s*[\d.]+\s*拍|has [\d.]+ beats/.test(text);
-
-/** The text without the leading `//` lines that `headerNotes` reads. */
-function dropHeaderNotes(src: string): string {
-  const lines = src.split('\n');
-  let i = 0;
-  while (i < lines.length && !lines[i].trim()) i++;
-  const start = i;
-  while (i < lines.length && lines[i].trim().startsWith('//')) i++;
-  if (i === start) return src;
-  while (i < lines.length && !lines[i].trim()) i++;
-  return [...lines.slice(0, start), ...lines.slice(i)].join('\n');
-}
-
-function wholeNumber(raw: string): number | null {
-  if (!raw.trim()) return null;
-  const n = Number(raw);
-  return Number.isInteger(n) ? n : null;
-}
-
-function patchJob(
-  mode: 'replace' | 'insert',
-  fromRaw: string,
-  toRaw: string,
-  where: 'start' | 'before' | 'end',
-  beforeRaw: string,
-  total: number,
-): { ok: true; job: PatchJob } | { ok: false; reason: string } {
-  if (mode === 'replace') {
-    const from = wholeNumber(fromRaw);
-    const to = wholeNumber(toRaw);
-    if (from === null || to === null) return { ok: false, reason: tr("請填要取代第幾小節到第幾小節。") };
-    if (total < 1) return { ok: false, reason: tr("這份譜還沒有小節，可以改成插入。") };
-    if (from < 1 || to > total) return { ok: false, reason: tr("這份譜只有 {total} 小節。", { total: total }) };
-    if (to < from) return { ok: false, reason: tr("開始的小節要在結束的小節前面。") };
-    return { ok: true, job: { mode: 'replace', from, to } };
-  }
-  if (where === 'start') return { ok: true, job: { mode: 'insert', at: 1, where } };
-  if (where === 'end') return { ok: true, job: { mode: 'insert', at: total + 1, where } };
-  const at = wholeNumber(beforeRaw);
-  if (at === null) return { ok: false, reason: tr("請填要插在第幾小節之前。") };
-  if (at < 1 || at > total + 1) return { ok: false, reason: tr("請填 1 到 {p0}。{p1} 就是最後面。", { p0: total + 1, p1: total + 1 }) };
-  return { ok: true, job: { mode: 'insert', at, where } };
-}
-
-type PatchJob =
-  | { mode: 'replace'; from: number; to: number }
-  | { mode: 'insert'; at: number; where: 'start' | 'before' | 'end' };
-
-type VoiceMapPrompt = {
-  text: string;
-  job: PatchJob;
-  reason: string;
-  base: { name: string; clef: string }[];
-  incoming: { name: string; clef: string }[];
-  mapping: number[];
-};
-
-const CLEF_LABEL: Record<string, string> = {
-  treble: tr("高音譜號"),
-  bass: tr("低音譜號"),
-  alto: tr("中音譜號"),
-  tenor: tr("次中音譜號"),
-  'treble-8': tr("高音譜號（低八度）"),
-  'bass-8': tr("低音譜號（低八度）"),
-  perc: tr("打擊"),
-};
-
-function clefLabel(clef: string): string {
-  return CLEF_LABEL[clef] ?? clef;
-}
-
-function patchWhere(job: PatchJob): string {
-  if (job.mode === 'replace') {
-    return tr("取代{p0}", { p0: job.from === job.to ? tr("第 {from} 小節", { from: job.from }) : tr("第 {from}–{to} 小節", { from: job.from, to: job.to }) });
-  }
-  if (job.where === 'start') return tr("插在最前面");
-  if (job.where === 'end') return tr("插在最後面");
-  return tr("插在第 {at} 小節之前", { at: job.at });
 }
 
 export default function App() {
@@ -362,7 +181,6 @@ export default function App() {
   const [, setSystemDark] = useState(systemPrefersDark);
   // Practice tempo in quarter notes per minute; null follows the score's tempo.
   const [bpmOverride, setBpmOverride] = useState<number | null>(null);
-  const [bpmDraft, setBpmDraft] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   // Clicks with the score. Remembered. Solo practice uses the same switch.
   const [clickOn, setClickOn] = useState(() => localStorage.getItem('legato:metronome') === '1');
@@ -441,14 +259,7 @@ export default function App() {
   // Editing on the staff: on/off, the selected note, and the length new notes get.
   const [editing, setEditing] = useState(false);
   // Phones: 100% fills the screen width (half of a phone is too small to tap notes).
-  const [narrow, setNarrow] = useState(() => window.matchMedia?.('(max-width: 700px)').matches ?? false);
-  useEffect(() => {
-    const mq = window.matchMedia?.('(max-width: 700px)');
-    if (!mq) return;
-    const on = () => setNarrow(mq.matches);
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, []);
+  const narrow = useMediaQuery('(max-width: 700px)');
   const [sel, setSel] = useState<E.Sel | null>(null);
   // A note added with "+" that has no pitch yet (a rest drawn dashed until a digit fills it).
   const [pending, setPending] = useState<E.Sel | null>(null);
@@ -458,10 +269,7 @@ export default function App() {
   const [externalOpen, setExternalOpen] = useState(false);
   const [voiceMenu, setVoiceMenu] = useState<{ voice: number; left: number; top: number } | null>(null);
   const [inputDur, setInputDur] = useState(1 / 4);
-  const undoRef = useRef<{ src: string; sel: E.Sel | null }[]>([]);
-  const redoRef = useRef<{ src: string; sel: E.Sel | null }[]>([]);
-  const [hist, setHist] = useState(0);
-  const noteHist = () => setHist((n) => n + 1);
+  const { actions: history, canUndo, canRedo } = useHistory<{ src: string; sel: E.Sel | null }>();
 
   const scoreRef = useRef<HTMLDivElement>(null);
   const scoreWrapRef = useRef<HTMLDivElement>(null);
@@ -515,23 +323,12 @@ export default function App() {
   const patchRef = useRef<PatchJob | null>(null);
   const patchInputRef = useRef<HTMLInputElement>(null);
   // Digit keys: fixed notes (1 = C … 7 = B) or degrees of the key (簡譜 movable do).
-  const [solfege, setSolfege] = useState<'fixed' | 'movable'>(() => storedChoice('legato:solfege', ['fixed', 'movable'], 'fixed'));
-  useEffect(() => {
-    try {
-      localStorage.setItem('legato:solfege', solfege);
-    } catch {
-      /* private window: keep it for this visit */
-    }
-  }, [solfege]);
-  const [patchMode, setPatchMode] = useState<'replace' | 'insert'>(() => storedChoice('legato:patchMode', ['replace', 'insert'], 'replace'));
+  const [solfege, setSolfege] = useStoredChoice('legato:solfege', ['fixed', 'movable'], 'fixed');
+  const [patchMode, setPatchMode] = useStoredChoice('legato:patchMode', ['replace', 'insert'], 'replace');
   const [patchFrom, setPatchFrom] = useState('');
   const [patchTo, setPatchTo] = useState('');
-  const [insertWhere, setInsertWhere] = useState<'start' | 'before' | 'end'>(() =>
-    storedChoice('legato:insertWhere', ['start', 'before', 'end'], 'start'),
-  );
+  const [insertWhere, setInsertWhere] = useStoredChoice('legato:insertWhere', ['start', 'before', 'end'], 'start');
   const [insertBefore, setInsertBefore] = useState('');
-  useEffect(() => localStorage.setItem('legato:patchMode', patchMode), [patchMode]);
-  useEffect(() => localStorage.setItem('legato:insertWhere', insertWhere), [insertWhere]);
   const [patchHot, setPatchHot] = useState(false);
   const [patchFiles, setPatchFiles] = useState<File[]>([]);
   const [modules, setModules] = useState<ScoreModule[]>(loadModules);
@@ -1014,9 +811,7 @@ export default function App() {
     setCaret(null);
     setSel(null);
     setVoiceMenu(null);
-    undoRef.current = [];
-    redoRef.current = [];
-    setHist((n) => n + 1);
+    history.clear();
     const view = loadPartView(scoreId);
     const known = view && 'id' in view && (partStoreRef.current[scoreId] ?? []).some((p) => p.id === view.id);
     if (known && view && 'id' in view) {
@@ -1029,7 +824,7 @@ export default function App() {
       setPartId(null);
       setCustomVoices(null);
     }
-  }, [scoreId, stop]);
+  }, [scoreId, stop, history]);
 
   // A different part is a different page: stop, and drop a caret that pointed into the old drawing.
   const partSig = partVoices == null ? '*' : partVoices.join(',');
@@ -1365,9 +1160,7 @@ export default function App() {
       return;
     }
     if (playing) halt();
-    undoRef.current.push({ src, sel });
-    redoRef.current = [];
-    noteHist();
+    history.record({ src, sel });
     setSrc(result.src);
     setSel(null);
     setCaret(null);
@@ -1647,10 +1440,7 @@ export default function App() {
       if (edit) setSel(edit.sel);
       return;
     }
-    undoRef.current.push({ src, sel });
-    if (undoRef.current.length > 200) undoRef.current.shift();
-    redoRef.current = [];
-    noteHist();
+    history.record({ src, sel });
     setSrc(edit.src);
     setSel(edit.sel);
     if (sound) {
@@ -1660,19 +1450,15 @@ export default function App() {
   };
 
   const undo = () => {
-    const prev = undoRef.current.pop();
+    const prev = history.undo({ src, sel });
     if (!prev) return;
-    redoRef.current.push({ src, sel });
-    noteHist();
     setSrc(prev.src);
     setSel(prev.sel);
     setPicked([]);
   };
   const redo = () => {
-    const next = redoRef.current.pop();
+    const next = history.redo({ src, sel });
     if (!next) return;
-    undoRef.current.push({ src, sel });
-    noteHist();
     setSrc(next.src);
     setSel(next.sel);
     setPicked([]);
@@ -2321,7 +2107,6 @@ export default function App() {
   }, [toast, toastAction]);
 
   const commitBpm = (value: number) => {
-    setBpmDraft(null);
     if (!Number.isFinite(value)) return;
     const v = Math.round(Math.max(MIN_BPM, Math.min(MAX_BPM, value)));
     setBpmOverride(v === score.tempo ? null : v);
@@ -2472,10 +2257,7 @@ export default function App() {
   };
 
   const rememberScore = () => {
-    undoRef.current.push({ src: srcRef.current, sel });
-    if (undoRef.current.length > 200) undoRef.current.shift();
-    redoRef.current = [];
-    noteHist();
+    history.record({ src: srcRef.current, sel });
   };
 
   const finishPatch = (text: string) => {
@@ -3008,7 +2790,7 @@ export default function App() {
                   type="button"
                   className="toggle"
                   onClick={undo}
-                  disabled={undoRef.current.length === 0 || hist < 0}
+                  disabled={!canUndo}
                   title={tr("復原上一步（⌘Z 或 Ctrl+Z）")}
                 >
                   {tr("復原")}
@@ -3017,7 +2799,7 @@ export default function App() {
                   type="button"
                   className="toggle"
                   onClick={redo}
-                  disabled={redoRef.current.length === 0 || hist < 0}
+                  disabled={!canRedo}
                   title={tr("重做（⌘⇧Z、Ctrl+Shift+Z 或 Ctrl+Y）")}
                 >
                   {tr("重做")}
@@ -3049,8 +2831,8 @@ export default function App() {
                   {tr("✎ 編輯")}
                 </button>
                 <ScoreToolsMenu
-                  canUndo={undoRef.current.length > 0 && hist >= 0}
-                  canRedo={redoRef.current.length > 0 && hist >= 0}
+                  canUndo={canUndo}
+                  canRedo={canRedo}
                   importing={importing !== null}
                   canDelete={activeRange !== null}
                   onUndo={undo}
@@ -3076,8 +2858,8 @@ export default function App() {
                             : '' })
                     : tr("點一個音來修改，或按「＋」在最後面新增")
                 }
-                canUndo={undoRef.current.length > 0}
-                canRedo={redoRef.current.length > 0}
+                canUndo={canUndo}
+                canRedo={canRedo}
                 drums={selDrums}
                 keyLabel={
                   // Digits are scale degrees of the part as written, so name the key the
@@ -3375,96 +3157,22 @@ export default function App() {
         </div>
 
         {settingsTab === 'practice' && (
-          <>
-          <section className="setting-group">
-            <h3>{tr("速度")}</h3>
-            <div className="tempo">
-              <button onClick={() => commitBpm(bpm - 4)} aria-label={tr("慢一點")}>−</button>
-              <label>
-                <span className="tempo-note">♩ =</span>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={MIN_BPM}
-                  max={MAX_BPM}
-                  value={bpmDraft ?? String(bpm)}
-                  onChange={(e) => setBpmDraft(e.target.value)}
-                  onBlur={() => bpmDraft !== null && commitBpm(Number(bpmDraft))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                    if (e.key === 'Escape') setBpmDraft(null);
-                  }}
-                  aria-label={tr("練習速度（每分鐘四分音符數）")}
-                />
-              </label>
-              <button onClick={() => commitBpm(bpm + 4)} aria-label={tr("快一點")}>+</button>
-              {bpmOverride !== null && (
-                <button className="link" onClick={() => setBpmOverride(null)}>
-                  {tr("原速")} {score.tempo}
-                </button>
-              )}
-            </div>
-            <p className="setting-note">{tr("只影響練習播放，不會改到譜上的速度。節拍器有自己的速度。")}</p>
-          </section>
-
-          <section className="setting-group">
-            <h3>{tr("調性")}</h3>
-            <div className="transpose">
-              <button onClick={() => transposeBy(-1)} aria-label={tr("降半音")}>♭</button>
-              {origKey ? (
-                <select
-                  value={(((origKey.pc + score.transpose) % 12) + 12) % 12}
-                  onChange={(e) => pickKey(Number(e.target.value))}
-                  aria-label={tr("選擇調性")}
-                >
-                  {keyOptions(origKey.minor).map((k) => (
-                    <option key={k.pc} value={k.pc}>
-                      {k.label}
-                      {k.pc === origKey.pc ? tr("（原調）") : ''}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <span>{score.key}</span>
-              )}
-              <button onClick={() => transposeBy(1)} aria-label={tr("升半音")}>♯</button>
-              {score.transpose !== 0 && (
-                <small title={tr("跟原調相差的半音數")}>
-                  {score.transpose > 0 ? '+' : ''}
-                  {score.transpose}
-                </small>
-              )}
-            </div>
-            <p className="setting-note">{tr("轉調會寫進譜裡（transpose），分享出去的連結也會是新的調。")}</p>
-          </section>
-
-          <section className="setting-group">
-            <h3>{tr("大小聲")}</h3>
-            <button
-              type="button"
-              className={evenDynamics ? 'toggle on' : 'toggle'}
-              aria-pressed={evenDynamics}
-              onClick={() => setEvenDynamics(!evenDynamics)}
-            >
-              {tr("忽略強弱記號")}
-            </button>
-            <p className="setting-note">{tr("打開後 pp、ff、fp 這些記號都不管，每個音一樣大聲，比較好跟自己的聲部。譜上方也有同一個按鈕。")}</p>
-          </section>
-
-          <section className="setting-group">
-            <h3>{tr("點音符")}</h3>
-            <button
-              type="button"
-              className={hearClick ? 'toggle on' : 'toggle'}
-              aria-pressed={hearClick}
-              onClick={() => setHear(!hearClick)}
-              title={hearClick ? tr("點音符時發出聲音（再按一下關閉）") : tr("點音符時發出聲音")}
-            >
-              {tr("點擊發聲")}
-            </button>
-          </section>
-
-          </>
+          <PracticeSettings
+            bpm={bpm}
+            overridden={bpmOverride !== null}
+            onBpm={commitBpm}
+            onResetBpm={() => setBpmOverride(null)}
+            scoreTempo={score.tempo}
+            scoreKey={score.key}
+            origKey={origKey}
+            transpose={score.transpose}
+            transposeBy={transposeBy}
+            pickKey={pickKey}
+            evenDynamics={evenDynamics}
+            setEvenDynamics={setEvenDynamics}
+            hearClick={hearClick}
+            setHear={setHear}
+          />
         )}
 
         {settingsTab === 'voices' && (
@@ -3595,162 +3303,20 @@ export default function App() {
         )}
 
         {settingsTab === 'layout' && (
-          <>
-          <section className="setting-group">
-            <h3>{tr("語言")}</h3>
-            <div className="segmented" role="group" aria-label={tr("語言")}>
-              <button className={lang === 'zh' ? 'on' : ''} aria-pressed={lang === 'zh'} onClick={() => setLang('zh')}>
-                中文
-              </button>
-              <button className={lang === 'en' ? 'on' : ''} aria-pressed={lang === 'en'} onClick={() => setLang('en')}>
-                English
-              </button>
-            </div>
-            <h3>{tr("外觀")}</h3>
-            <div className="segmented" role="group" aria-label={tr("外觀")}>
-              {THEME_OPTIONS.map((o) => (
-                <button
-                  key={o.id}
-                  className={theme === o.id ? 'on' : ''}
-                  aria-pressed={theme === o.id}
-                  onClick={() => setTheme(o.id)}
-                >
-                  {o.label}
-                </button>
-              ))}
-            </div>
-            <p className="setting-note">{tr("「自動」會跟著系統的深色／淺色設定。")}</p>
-          </section>
-
-          <section className="setting-group">
-            <h3>{tr("小節數")}</h3>
-            <div className="segmented" role="group" aria-label={tr("小節數")}>
-              {BAR_OPTIONS.map((o) => (
-                <button
-                  key={o.id}
-                  className={barNumbers === o.id ? 'on' : ''}
-                  aria-pressed={barNumbers === o.id}
-                  onClick={() => setBarNumbers(o.id)}
-                >
-                  {o.label}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="setting-group">
-            <h3>{tr("每行幾小節")}</h3>
-            <div className="segmented" role="group" aria-label={tr("每行幾小節")}>
-              {(
-                [
-                  { id: 'auto', label: tr("自動"), on: layout === 'auto', pick: (): Layout => 'auto' },
-                  {
-                    id: 'fixed',
-                    label: tr("固定"),
-                    on: typeof layout === 'number',
-                    pick: (): Layout => (typeof layout === 'number' ? layout : 4),
-                  },
-                  { id: 'source', label: tr("照原始文字"), on: layout === 'source', pick: (): Layout => 'source' },
-                ] as const
-              ).map((o) => (
-                <button key={o.id} className={o.on ? 'on' : ''} aria-pressed={o.on} onClick={() => setLayout(o.pick())}>
-                  {o.label}
-                </button>
-              ))}
-            </div>
-            {typeof layout === 'number' && (
-              <div className="segmented small layout-counts" role="group" aria-label={tr("每行小節數")}>
-                {LAYOUT_COUNTS.map((n) => (
-                  <button key={n} className={layout === n ? 'on' : ''} aria-pressed={layout === n} onClick={() => setLayout(n)}>
-                    {n}
-                  </button>
-                ))}
-              </div>
-            )}
-            {layout === 'auto' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13, color: 'var(--muted)' }}>
-                {tr("版面寬度")}
-                <div className="segmented small" role="group" aria-label={tr("版面寬度")}>
-                  {(
-                    [
-                      { id: 'center', label: tr("置中") },
-                      { id: 'full', label: tr("全寬") },
-                    ] as const
-                  ).map((o) => (
-                    <button
-                      key={o.id}
-                      className={pageWidth === o.id ? 'on' : ''}
-                      aria-pressed={pageWidth === o.id}
-                      onClick={() => setPageWidth(o.id)}
-                    >
-                      {o.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            <p className="setting-note">
-              {layout === 'auto'
-                ? pageWidth === 'center'
-                  ? tr("依螢幕寬度自動排，譜集中在中間比較好讀；想一行多放幾小節可以選「全寬」。")
-                  : tr("依螢幕寬度自動排，用滿整個視窗，一行放得下最多小節。")
-                : layout === 'source'
-                  ? tr("原始文字裡一行音符，就是譜上的一行。")
-                  : tr("每行固定 {layout} 小節；太擠時可以縮小或改用「自動」。", { layout: layout })}
-            </p>
-          </section>
-
-          </>
+          <LayoutSettings
+            theme={theme}
+            setTheme={setTheme}
+            barNumbers={barNumbers}
+            setBarNumbers={setBarNumbers}
+            layout={layout}
+            setLayout={setLayout}
+            pageWidth={pageWidth}
+            setPageWidth={setPageWidth}
+          />
         )}
 
         {settingsTab === 'more' && (
-          <>
-          <div className="source-head">
-            <p className="setting-note">{tr("這是這份譜的底稿。改這裡和改五線譜是同一份資料。")}</p>
-            <div className="source-actions">
-              <button
-                type="button"
-                className="toggle"
-                onClick={() => {
-                  void navigator.clipboard.writeText(src).then(
-                    () => setToast(tr("已複製原始文字")),
-                    () => setToast(tr("瀏覽器不讓我複製，請自己選取文字。")),
-                  );
-                }}
-              >
-                {tr("複製")}
-              </button>
-              <button
-                type="button"
-                className="toggle"
-                onClick={() => {
-                  downloadScore(src);
-                  setToast(tr("已下載 Legato 檔"));
-                }}
-              >
-                {tr("下載")}
-              </button>
-              <button
-                type="button"
-                className="toggle"
-                onClick={recheckScore}
-                title={tr("用最新的規則重新檢查這份譜：能自動修正的會修好，其他的重新列出來")}
-              >
-                {tr("↻ 重新檢查並修正")}
-              </button>
-            </div>
-          </div>
-          {warnings}
-          <textarea
-            className="source-box"
-            value={src}
-            onChange={(e) => setSrc(e.target.value)}
-            spellCheck={false}
-            wrap="off"
-            aria-label={tr("原始文字")}
-          />
-
-          </>
+          <SourceSettings src={src} setSrc={setSrc} warnings={warnings} onRecheck={recheckScore} onToast={setToast} />
         )}
       </Drawer>
 
