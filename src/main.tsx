@@ -10,6 +10,7 @@ import { connectSystemTheme } from './stores/ui'
 import { connectScore } from './stores/score'
 import { connectPartsToLibrary } from './stores/parts'
 import { connectDragAndDrop, resumePendingRecognition, seedModulesFromLibrary } from './stores/importer'
+import { connectShareLinks } from './stores/share'
 
 installTooltips()
 connectLibraryStorage()
@@ -19,6 +20,7 @@ connectPartsToLibrary()
 seedModulesFromLibrary()
 connectDragAndDrop()
 resumePendingRecognition()
+connectShareLinks()
 connectSystemTheme()
 
 createRoot(document.getElementById('root')!).render(
