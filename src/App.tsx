@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import abcjs, { type ClickListener, type TuneObject } from 'abcjs';
-import { parseLegato, renameVoice, toAbc } from './legato/format';
+import { renameVoice, toAbc } from './legato/format';
 import { VoiceMenu } from './components/VoiceMenu';
 import { ExternalAi } from './components/ExternalAi';
 import { ExportDialog } from './components/ExportDialog';
-import { DRUMS, drumByKey, drumByStep, drumStep, isDrums } from './legato/drums';
-import { findInstrument } from './legato/instruments';
+import { isDrums } from './legato/drums';
 import { type VoiceMix } from './legato/player';
 import {
   hasSharedScore,
@@ -15,7 +14,6 @@ import {
 } from './legato/share';
 import { notePlace } from './legato/notePlace';
 import { keyName, parseKey } from './legato/keys';
-import { DEFAULT_TRANSPOSITION } from './legato/transpositions';
 import {
   actions,
   findShared,
@@ -30,7 +28,7 @@ import { MetronomeDialog } from './components/MetronomeDialog';
 import { centerLyrics, closestLyric, drawOverlay } from './legato/overlay';
 import { LibraryDrawer } from './components/LibraryDrawer';
 import { NotePopover } from './components/NotePopover';
-import { EditToolbar, DURATIONS } from './components/EditToolbar';
+import { EditToolbar } from './components/EditToolbar';
 import { PianoKeys } from './components/PianoKeys';
 import { ScoreInfoDialog } from './components/ScoreInfoDialog';
 import { fixWrappedFields } from './legato/abcFix';
@@ -48,7 +46,7 @@ import {
 import {
   headerNotes,
 } from './app/headerNotes';
-import { useMediaQuery, useStoredChoice } from './app/hooks';
+import { useMediaQuery } from './app/hooks';
 import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import { ScoreBar } from './components/ScoreBar';
@@ -57,6 +55,7 @@ import { setZoom, useView, zoomBy } from './stores/view';
 import { useScore } from './stores/score';
 import { addExternalScore, closePatch, importDialogOpen, useImporter } from './stores/importer';
 import { VoiceMapDialog } from './components/dialogs/VoiceMapDialog';
+import { apply, commands, editKey, preview, useEditTarget } from './editing/commands';
 import { RouteDialog } from './components/dialogs/RouteDialog';
 import { ImportStatus } from './components/ImportStatus';
 import { useParts, usePartVoices, useSavedParts } from './stores/parts';
@@ -65,15 +64,13 @@ import { SettingsDrawer } from './components/settings/SettingsDrawer';
 import { NotesDialog } from './components/dialogs/NotesDialog';
 import { setSrc, updateLibrary, useLibrary } from './stores/library';
 import {
-  applyEdit,
+  setSolfege,
   clearRange,
   recordUndo,
   redo,
   setCaret,
   setEditing,
   setExtendNext,
-  setInputDur,
-  setPending,
   setPicked,
   setRange,
   setSel,
@@ -99,7 +96,6 @@ import {
   pause,
   play,
   position,
-  previewNote,
   runSoloMetronome,
   setMix,
   setPlayRange,
@@ -199,7 +195,7 @@ export default function App() {
 
   const src = currentScore(lib).src;
   // Digit keys: fixed notes (1 = C … 7 = B) or degrees of the key (簡譜 movable do).
-  const [solfege, setSolfege] = useStoredChoice('legato:solfege', ['fixed', 'movable'], 'fixed');
+  const solfege = useEditor((e) => e.solfege);
 
   const parsed = useScore((s) => s.parsed);
   const notes = useMemo(() => headerNotes(src), [src]);
@@ -944,207 +940,7 @@ export default function App() {
 
   // ---------- Editing on the staff ----------
 
-  const preview = (at: E.Sel | null, envNow: E.Env = env) => {
-    if (!at || playing) return;
-    const inst = envNow.parsed.score.voices[at.voice]?.instrument ?? 'piano';
-    if (isDrums(inst)) {
-      // Sound every drum on the beat.
-      for (const st of E.stepsOf(envNow, at)) {
-        const d = drumByStep(st);
-        if (d) previewNote(at.voice, inst, d.gm);
-      }
-      return;
-    }
-    const shift = envNow.parsed.score.transpose;
-    const pitches = E.pitchesOf(envNow, at);
-    if (pitches.length) {
-      for (const p of pitches) previewNote(at.voice, inst, E.midiOf(p.d, p.alter) + shift);
-      return;
-    }
-    const midi = E.pitchOf(envNow, at);
-    if (midi === null) return;
-    previewNote(at.voice, inst, midi + shift);
-  };
-
-  /** Apply an edit: record undo, update the text, select, and sound the note. */
-  /** Apply an edit (undoable), and sound the note it selects if asked. */
-  const apply = (edit: E.Edit | null, sound: boolean | E.Sel = false, keepPending = false) => {
-    if (!applyEdit(edit, keepPending) || !edit) return;
-    if (sound) {
-      const parsedNext = parseLegato(edit.src);
-      preview(sound === true ? edit.sel : sound, { src: edit.src, parsed: parsedNext, ctx: E.contextOf(parsedNext) });
-    }
-  };
-
-  // The selection can go stale when the text is edited directly.
-  const curSel = sel && E.validSel(env, sel) ? sel : null;
-  const pickedLive = picked.filter((s) => {
-    const kind = E.kindOf(env, s);
-    return E.validSel(env, s) && (kind === 'note' || kind === 'chord');
-  });
-  // A selected note (or chord) has its own length; a rest or the end cursor is
-  // a place to type into, so the toolbar shows and sets the length for new notes.
-  const selKind = curSel && !curSel.after ? E.kindOf(env, curSel) : null;
-  const selIsNote = !!curSel && (selKind === 'note' || selKind === 'chord');
-  // Drum parts have no key signature: edit them with a neutral key.
-  const selDrums = !!curSel && isDrums(score.voices[curSel.voice]?.instrument);
-  const ev: E.Env = selDrums
-    ? { ...env, ctx: { ...env.ctx, key: { alters: [0, 0, 0, 0, 0, 0, 0], doLetter: 0 } } }
-    : { ...env, ctx: { ...env.ctx, fixedDo: solfege === 'fixed' } };
-
-  const edit = {
-    // A digit turns the selected note into that note and moves on to the next,
-    // so a melody can be typed straight through; at the end it adds new notes.
-    degree: (n: number) => {
-      if (!curSel) {
-        showToast(tr("先點一個音，或按「＋」新增一個音"));
-        return;
-      }
-      // Drum parts: the digit picks a drum (its staff position) instead of a scale degree.
-      const drum = selDrums && n > 0 ? drumByKey(n) : undefined;
-      if (selDrums && n > 0 && !drum) return;
-      const fixed = drum ? drumStep(drum) : undefined;
-      if (curSel.after) {
-        const r = E.insertDegree(ev, curSel, n, inputDur, fixed);
-        apply(r && r.sel ? { ...r, sel: { ...r.sel, after: true } } : r, r?.sel ?? false);
-        return;
-      }
-      apply(E.replaceDegree(ev, curSel, n, inputDur, fixed), { voice: curSel.voice, at: curSel.at });
-    },
-    // Drum parts: add or remove a drum on the selected beat (e.g. kick + hi-hat).
-    layer: (n: number) => {
-      const drum = drumByKey(n);
-      if (!curSel || curSel.after || !drum) return;
-      apply(E.toggleChordStep(ev, curSel, drumStep(drum), inputDur), { voice: curSel.voice, at: curSel.at });
-    },
-    // A piano key (sounding pitch) sets the selected note, like a digit; with
-    // Shift it adds or removes that key in the selected chord.
-    piano: (midi: number, chord: boolean) => {
-      const inst = score.voices[curSel?.voice ?? 0]?.instrument ?? 'piano';
-      if (!playing) previewNote(curSel?.voice ?? 0, inst, midi);
-      if (!curSel) {
-        showToast(tr("先點一個音，或按「＋」新增一個音"));
-        return;
-      }
-      if (selDrums) return;
-      const p = E.spellMidi(midi - score.transpose, E.keyAt(ev, curSel));
-      if (chord && !curSel.after) {
-        apply(E.toggleChordPitch(ev, curSel, p, inputDur));
-        return;
-      }
-      if (curSel.after) {
-        const r = E.insertDegree(ev, curSel, 1, inputDur, p.d, p.alter);
-        apply(r && r.sel ? { ...r, sel: { ...r.sel, after: true } } : r);
-        return;
-      }
-      apply(E.replaceDegree(ev, curSel, 1, inputDur, p.d, p.alter));
-    },
-    // Add or remove one note of the selected chord, by staff position.
-    chordTone: (d: number) => {
-      if (!curSel || curSel.after || selDrums) return;
-      const p = E.pitchAtStep(ev, curSel, d);
-      const r = E.toggleChordPitch(ev, curSel, p, inputDur);
-      apply(r);
-      if (r && !playing) previewNote(curSel.voice, score.voices[curSel.voice]?.instrument ?? 'piano', E.midiOf(p.d, p.alter) + score.transpose);
-    },
-    // "+" adds a blank note after the selection (or at the end) and selects it.
-    add: () => {
-      const r = E.insertDegree(ev, curSel && { voice: curSel.voice, at: curSel.at }, 0, inputDur);
-      apply(r);
-      if (r?.sel) setPending(r.sel);
-    },
-    semitone: (dir: 1 | -1) => {
-      if (pickedLive.length) {
-        const r = E.shiftSemitones(ev, pickedLive, dir);
-        if (!r) return;
-        apply({ src: r.src, sel: null }, r.sels[0] ?? false);
-        setPicked(r.sels);
-        return;
-      }
-      if (!curSel) return;
-      if (!selDrums) return apply(E.semitone(ev, curSel, dir), true);
-      // Drum parts: ↑↓ switch to the next / previous drum of the kit.
-      const steps = E.stepsOf(ev, curSel);
-      if (steps.length !== 1) return;
-      const i = DRUMS.findIndex((d) => drumStep(d) === steps[0]);
-      const next = DRUMS[(i + (dir > 0 ? 1 : DRUMS.length - 1)) % DRUMS.length];
-      apply(E.setStep(ev, curSel, drumStep(next)), true);
-    },
-    octave: (dir: 1 | -1) => {
-      if (pickedLive.length) {
-        const r = E.shiftOctaves(ev, pickedLive, dir);
-        if (!r) return;
-        apply({ src: r.src, sel: null }, r.sels[0] ?? false);
-        setPicked(r.sels);
-        return;
-      }
-      if (curSel && !selDrums) apply(E.octave(ev, curSel, dir), true);
-    },
-    // Picking a length sets it for new notes and, when a note is selected
-    // (not the "after the end" cursor), changes that note too.
-    duration: (d: number) => {
-      setInputDur(d);
-      if (selIsNote) apply(E.setDuration(ev, curSel, d), false, true);
-    },
-    dot: () => {
-      const base = selIsNote ? (E.durationOf(ev, curSel) ?? inputDur) : inputDur;
-      const dotted = DURATIONS.some((x) => Math.abs(x.value * 1.5 - base) < 1e-9);
-      const d = dotted ? base / 1.5 : base * 1.5;
-      setInputDur(d);
-      if (selIsNote) apply(E.setDuration(ev, curSel, d), false, true);
-    },
-    tie: () => curSel && apply(E.toggleTie(ev, curSel)),
-    decoration: (name: string) => curSel && apply(E.toggleDecoration(ev, curSel, name)),
-    // Delete turns a note into a rest of the same length (the measure keeps its
-    // beats). At the end cursor it removes the last typed note, like Backspace in text.
-    remove: () => {
-      if (!curSel) return;
-      if (curSel.after) apply(E.deleteNote(ev, curSel));
-      else apply(E.clearNote(ev, curSel));
-    },
-    // Backspace keeps deleting backwards, like in text.
-    backspace: () => {
-      if (!curSel) return;
-      if (curSel.after) apply(E.deleteNote(ev, curSel));
-      else apply(E.backspace(ev, curSel));
-    },
-    move: (dir: 1 | -1) => {
-      const next = curSel ? E.step(ev, curSel, dir) : E.lastSel(env);
-      if (next) {
-        setSel(next);
-        preview(next);
-      }
-    },
-    voice: (dir: 1 | -1) => {
-      const next = curSel ? E.otherVoice(ev, curSel, dir) : E.lastSel(env);
-      if (next) {
-        setSel(next);
-        preview(next);
-      }
-    },
-    // A new part (e.g. for an orchestra), filled with rests to line up with the others.
-    addVoice: (id: string) => {
-      const inst = findInstrument(id);
-      if (!inst) return;
-      const names = new Set(score.voices.map((v) => v.name));
-      let name = inst.label.replace(/\s*[（(].*[）)]\s*/, '');
-      for (let n = 2; names.has(name); n++) name = `${inst.label.replace(/\s*[（(].*[）)]\s*/, '')} ${n}`;
-      const r = E.addVoice(env, { name, instrument: id, clef: inst.clef, transposition: DEFAULT_TRANSPOSITION[id] });
-      apply(r);
-      showToast(tr("已新增聲部「{name}」", { name: name }));
-    },
-    removeVoice: () => curSel && deleteVoice(curSel.voice),
-    keyFrom: (key: string | null) => {
-      const m = curSel && E.measureOf(env, curSel);
-      if (!m) return;
-      const r = E.setKeyFrom(env, m, key, curSel);
-      if (!r) return;
-      apply(r);
-      showToast(key ? tr("從第 {m} 小節開始改成 {replace} 的調號", { m: m, replace: key.replace('b', '♭').replace('#', '♯') }) : tr("已取消第 {m} 小節的換調", { m: m }));
-    },
-    undo,
-    redo,
-  };
+  const { ev, curSel, pickedLive, selIsNote, selDrums } = useEditTarget();
   const selMeasure = curSel ? E.measureOf(env, curSel) : null;
   const keyHere = selMeasure ? { measure: selMeasure, ...E.keyInfoAt(env, selMeasure) } : undefined;
   // The key the selected note reads in (a key change part-way through counts).
@@ -1159,75 +955,9 @@ export default function App() {
       const acc = s.alter > 0 ? '♯'.repeat(s.alter) : '♭'.repeat(-s.alter);
       return `${'CDEFGAB'[((s.d % 7) + 7) % 7]}${acc}${Math.floor(s.d / 7)}`;
     },
-    add: edit.chordTone,
+    add: commands.chordTone,
   };
 
-
-  const DUR_KEYS: Record<string, number> = { w: 1, h: 1 / 2, q: 1 / 4, e: 1 / 8, s: 1 / 16 };
-
-  /** Handle a key in edit mode; returns true when it was used. */
-  const editKey = (e: KeyboardEvent): boolean => {
-    const mod = e.metaKey || e.ctrlKey;
-    // Drum parts: 1–9 pick a drum, Shift+digit layers it onto the beat.
-    const digit = e.code.match(/^(?:Digit|Numpad)(\d)$/)?.[1];
-    if (selDrums && digit && !mod && !e.altKey) {
-      if (e.shiftKey) edit.layer(Number(digit));
-      else edit.degree(Number(digit));
-      return true;
-    }
-    if (/^[0-7]$/.test(e.key) && !mod && !e.altKey) {
-      edit.degree(Number(e.key));
-      return true;
-    }
-    if ((e.key === '+' || e.key === '=') && !mod && !e.altKey) {
-      edit.add();
-      return true;
-    }
-    switch (e.key) {
-      case 'ArrowUp':
-      case 'ArrowDown': {
-        const dir = e.key === 'ArrowUp' ? 1 : -1;
-        if (e.altKey) edit.voice(dir === 1 ? -1 : 1);
-        else if (mod) edit.octave(dir);
-        else edit.semitone(dir);
-        return true;
-      }
-      case 'ArrowLeft':
-        edit.move(-1);
-        return true;
-      case 'ArrowRight':
-        edit.move(1);
-        return true;
-      case 'Backspace':
-        edit.backspace();
-        return true;
-      case 'Delete':
-        edit.remove();
-        return true;
-      case '.':
-        edit.dot();
-        return true;
-      case '-':
-        edit.tie();
-        return true;
-      case 'Escape':
-        if (pickedLive.length) {
-          setPicked([]);
-          return true;
-        }
-        if (curSel) {
-          setSel(null);
-          return true;
-        }
-        return false;
-    }
-    const d = DUR_KEYS[e.key.toLowerCase()];
-    if (d && !mod && !e.altKey) {
-      edit.duration(d);
-      return true;
-    }
-    return false;
-  };
 
   // Mark the selected note on the staff.
   useEffect(() => {
@@ -1421,8 +1151,8 @@ export default function App() {
     if (!editing && pickedLive.length && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey) {
       e.preventDefault();
       const dir = e.key === 'ArrowUp' ? 1 : -1;
-      if (mod) edit.octave(dir);
-      else edit.semitone(dir);
+      if (mod) commands.octave(dir);
+      else commands.semitone(dir);
       return;
     }
     // A note clicked while reading: ← → go to the note before or after it in the same part, and sound it.
@@ -1524,7 +1254,7 @@ export default function App() {
             />
             {editing && (
               <EditToolbar
-                edit={edit}
+                edit={commands}
                 inputDur={selIsNote ? (E.durationOf(env, curSel) ?? inputDur) : inputDur}
                 decorations={E.decorations(env, curSel)}
                 status={
@@ -1607,8 +1337,8 @@ export default function App() {
                 lyricUsed={[]}
                 onLyric={() => {}}
                 onRemoveLyricLine={() => {}}
-                onOctave={edit.octave}
-                onSemitone={edit.semitone}
+                onOctave={commands.octave}
+                onSemitone={commands.semitone}
               />
             )}
             {editing && !pickedLive.length && selIsNote && curSel && selEls.length > 0 && scoreWrapRef.current && (
@@ -1625,8 +1355,8 @@ export default function App() {
                 lines={E.slurOf(ev, curSel)}
                 onRemoveSlur={(side) => apply(E.removeSlur(ev, curSel, side))}
                 onRemoveTie={() => apply(E.toggleTie(ev, curSel))}
-                onOctave={edit.octave}
-                onSemitone={edit.semitone}
+                onOctave={commands.octave}
+                onSemitone={commands.semitone}
               />
             )}
           </div>
@@ -1635,7 +1365,7 @@ export default function App() {
         {editing && !selDrums && (
           <PianoKeys
             active={E.pitchesOf(env, curSel).map((p) => E.midiOf(p.d, p.alter) + score.transpose)}
-            onKey={edit.piano}
+            onKey={commands.piano}
           />
         )}
         </div>

@@ -39,6 +39,7 @@ interface EditorState {
   inputDur: number;
   canUndo: boolean;
   canRedo: boolean;
+  solfege: 'fixed' | 'movable';
 }
 
 const history = new History<Step>();
@@ -54,6 +55,13 @@ export const useEditor = create<EditorState>()(() => ({
   inputDur: 1 / 4,
   canUndo: false,
   canRedo: false,
+  solfege: (() => {
+    try {
+      return localStorage.getItem('legato:solfege') === 'movable' ? 'movable' : 'fixed';
+    } catch {
+      return 'fixed';
+    }
+  })(),
 }));
 
 const set = useEditor.setState;
@@ -124,4 +132,16 @@ export function connectEditorToLibrary(): () => void {
 /** Clear the practice range (and a pending "extend to the next tap"). */
 export function clearRange(): void {
   set({ range: null, extendNext: false });
+}
+
+export type Solfege = 'fixed' | 'movable';
+
+/** Digit keys: fixed notes (1 = C … 7 = B) or degrees of the key (簡譜 movable do). Remembered. */
+export function setSolfege(solfege: Solfege): void {
+  set({ solfege });
+  try {
+    localStorage.setItem('legato:solfege', solfege);
+  } catch {
+    /* storage unavailable */
+  }
 }
