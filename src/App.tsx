@@ -91,7 +91,6 @@ import './App.css';
 import { lang, setLang, t as tr } from './i18n';
 import {
   MIN_BPM,
-  storedNum,
   MAX_BPM,
   type Practice,
   DEFAULT_PRACTICE,
@@ -148,6 +147,23 @@ import {
   useEditor,
 } from './stores/editor';
 import { useShallow } from 'zustand/react/shallow';
+import {
+  setBpmOverride,
+  setClickOn,
+  setEvenDynamics as saveEvenDynamics,
+  setFollow,
+  setHear,
+  setLoading,
+  setLoopRange,
+  setMetroBeats,
+  setMetroBpm,
+  setMetroSolo,
+  setPausedAt,
+  setPlace,
+  setPlaying,
+  setPractice,
+  usePlayback,
+} from './stores/playback';
 import { closePanel, openPanel, openSettings, pickSettingsTab, toast as showToast, useUi } from './stores/ui';
 
 
@@ -177,38 +193,28 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
   // Re-render when the system theme flips while following it.
   const [, setSystemDark] = useState(systemPrefersDark);
-  // Practice tempo in quarter notes per minute; null follows the score's tempo.
-  const [bpmOverride, setBpmOverride] = useState<number | null>(null);
-  const [playing, setPlaying] = useState(false);
-  // Clicks with the score. Remembered. Solo practice uses the same switch.
-  const [clickOn, setClickOn] = useState(() => localStorage.getItem('legato:metronome') === '1');
-  // Clicking a note sounds it. On unless it was turned off. Editing and reading share this.
-  const [hearClick, setHearClick] = useState(() => localStorage.getItem('legato:hearClick') !== '0');
-  // Plays every note at one loudness, ignoring pp/ff/fp. Remembered.
-  const [evenDynamics, setEvenDynamicsState] = useState(() => localStorage.getItem('legato:evenDynamics') === '1');
+  const {
+    playing,
+    loading,
+    pausedAt,
+    follow,
+    loopRange,
+    bpmOverride,
+    practice,
+    clickOn,
+    hearClick,
+    evenDynamics,
+    metroSolo,
+    metroBpm,
+    metroBeats,
+    place,
+  } = usePlayback(useShallow((p) => p));
   // Set when the switch is flipped, so a change mid-playback restarts from the same spot.
   const dynamicsSwitched = useRef(false);
   const setEvenDynamics = (next: boolean) => {
     dynamicsSwitched.current = true;
-    setEvenDynamicsState(next);
-    try {
-      localStorage.setItem('legato:evenDynamics', next ? '1' : '0');
-    } catch {
-      /* storage unavailable */
-    }
+    saveEvenDynamics(next);
   };
-  const setHear = (next: boolean) => {
-    setHearClick(next);
-    try {
-      localStorage.setItem('legato:hearClick', next ? '1' : '0');
-    } catch {
-      /* storage unavailable */
-    }
-  };
-  const [metroSolo, setMetroSolo] = useState(false);
-  const [metroBpm, setMetroBpm] = useState(() => storedNum('legato:metroBpm', 100, 30, 300));
-  const [metroBeats, setMetroBeats] = useState(() => storedNum('legato:metroBeats', 4, 1, 12));
-  const [place, setPlace] = useState<{ measure: number; beat: number } | null>(null);
   const [partStore, setPartStore] = useState(loadPartStore);
   const [partId, setPartId] = useState<string | null>(() => {
     const view = loadPartView(lib.current.scoreId);
@@ -219,21 +225,15 @@ export default function App() {
     const view = loadPartView(lib.current.scoreId);
     return view && 'voices' in view ? view.voices : null;
   });
-  // Position (whole notes) where playback was paused, or null when stopped.
-  const [pausedAt, setPausedAt] = useState<number | null>(null);
   // Practice range in measure numbers (inclusive), and whether to loop it.
   // Practice selection in measure numbers (inclusive), like a text selection.
   // Notes inside a Shift-drag box, so they can move up or down an octave together.
   // Playback start point (the "caret"), set by clicking a note.
   // Touch screens have no Shift key: the next tap extends the selection instead.
   const [zoom, setZoom] = useState(initialZoom);
-  const [loopRange, setLoopRange] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [practice, setPractice] = useState<Practice[]>([]);
   const [tune, setTune] = useState<TuneObject | null>(null);
   // While playing: keep scrolling the score to the notes being played.
   // Playback follows the lit notes unless the listener turns it off.
-  const [follow, setFollow] = useState(true);
   const followRef = useRef(false);
   followRef.current = follow;
   const [importing, setImporting] = useState<string | null>(null);
@@ -1940,12 +1940,6 @@ export default function App() {
   }, [metroSolo, metroBpm, metroBeats]);
 
   useEffect(() => {
-    localStorage.setItem('legato:metronome', clickOn ? '1' : '0');
-    localStorage.setItem('legato:metroBpm', String(metroBpm));
-    localStorage.setItem('legato:metroBeats', String(metroBeats));
-  }, [clickOn, metroBpm, metroBeats]);
-
-  useEffect(() => {
     if (!playing && !metroSolo) {
       setPlace(null);
       return;
@@ -1955,7 +1949,7 @@ export default function App() {
       const next = playing
         ? placeAt(playerRef.current?.position() ?? 0, starts, score.meter)
         : metroRef.current?.soloPlace();
-      if (next) setPlace((prev) => (prev && prev.measure === next.measure && prev.beat === next.beat ? prev : next));
+      if (next) setPlace(next);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -3026,11 +3020,11 @@ export default function App() {
         beat={metroSolo ? place?.beat ?? null : null}
         scoreBpm={bpm}
         scoreBeats={beatsPerBar(score.meter)}
-        onBpm={(n) => setMetroBpm(Math.min(300, Math.max(30, Math.round(n))))}
-        onBeats={(n) => setMetroBeats(Math.min(12, Math.max(1, Math.round(n) || 1)))}
+        onBpm={setMetroBpm}
+        onBeats={setMetroBeats}
         onToggle={toggleSolo}
         onUseScore={() => {
-          setMetroBpm(Math.min(300, Math.max(30, bpm)));
+          setMetroBpm(bpm);
           setMetroBeats(beatsPerBar(score.meter));
         }}
       />
