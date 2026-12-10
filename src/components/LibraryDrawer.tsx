@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Drawer } from './Drawer';
 import { actions, scoreTitle } from '../legato/library';
 import { updateLibrary, useLibrary } from '../stores/library';
+import { importScoreFile, useImporter } from '../stores/importer';
 import { OMR_URL } from '../legato/omr';
 import { ImportDialog } from './ImportDialog';
 import './LibraryDrawer.css';
@@ -11,12 +12,10 @@ import { t as tr } from '../i18n';
 
 const CONTACT_NAME = 'Taiming';
 const CONTACT_EMAIL = 'eefozeo@gmail.com';
-export function LibraryDrawer(props: {
-  /** Import a text score, PDF, or image into the current project. */
-  onImport: (file: File) => void;
-  importing: boolean;
-}) {
+/** The library: projects and scores in this browser, import, and export. */
+export function LibraryDrawer() {
   const [isOpen, close] = usePanel('library');
+  const importing = useImporter((s) => s.importing !== null);
   /** Export a score: the open one exports with its practice range and tempo. */
   const exportScore = (doc: { id: string; src: string }) => {
     close();
@@ -65,10 +64,10 @@ export function LibraryDrawer(props: {
         <button
           className="import"
           onClick={() => setImportOpen(true)}
-          disabled={props.importing}
+          disabled={importing}
         >
-          <span>{props.importing ? tr("辨識中…") : tr("⬆ 匯入檔案")}</span>
-          {!props.importing && <span className="import-ext">.legato.txt .abc .mxl .pdf .jpg</span>}
+          <span>{importing ? tr("辨識中…") : tr("⬆ 匯入檔案")}</span>
+          {!importing && <span className="import-ext">.legato.txt .abc .mxl .pdf .jpg</span>}
         </button>
         <button
           className={`icon${help ? ' on' : ''}`}
@@ -85,7 +84,7 @@ export function LibraryDrawer(props: {
         onClose={() => setImportOpen(false)}
         onFile={(file) => {
           setImportOpen(false);
-          props.onImport(file);
+          importScoreFile(file);
           close();
         }}
       />

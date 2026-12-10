@@ -6,6 +6,7 @@ import { clearRange, redo, setCaret, setEditing, setExtendNext, setPicked, undo,
 import { setHear, setLoopRange, usePlayback } from '../stores/playback';
 import { setEvenDynamics } from '../playback/engine';
 import { openPanel } from '../stores/ui';
+import { openPatch, useImporter } from '../stores/importer';
 import { ScoreToolsMenu } from './ScoreToolsMenu';
 import { t as tr } from '../i18n';
 
@@ -17,14 +18,13 @@ interface Props {
   /** Shown when nothing is selected. */
   bpm: number;
   keyName: string;
-  /** A file is being recognized. */
-  importing: boolean;
-  onPatch: () => void;
   /** Delete the measures in the range. */
   onCut: () => void;
 }
 
-export function ScoreBar({ pickedCount, activeRange, bpm, keyName, importing, onPatch, onCut }: Props) {
+export function ScoreBar({ pickedCount, activeRange, bpm, keyName, onCut }: Props) {
+  const importing = useImporter((s) => s.importing !== null);
+  const onPatch = () => openPatch(activeRange);
   const { caret, extendNext, editing, canUndo, canRedo } = useEditor(
     useShallow((e) => ({ caret: e.caret, extendNext: e.extendNext, editing: e.editing, canUndo: e.canUndo, canRedo: e.canRedo })),
   );

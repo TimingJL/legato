@@ -23,18 +23,8 @@ import {
   scoreTitle,
 } from './legato/library';
 import { ModuleRail } from './components/ModuleRail';
-import {
-  importFile,
-  isScoreImage,
-  pendingRecognition,
-  resumeRecognition,
-  type ImportOutcome,
-  type Route,
-} from './legato/importer';
-import { OMR_URL } from './legato/omr';
 import { measureCount, measureStarts } from './legato/measures';
-import { deleteMeasures, insertScore, joinScores, scoreVoices, spliceScore } from './legato/splice';
-import { loadModules, rememberModule, renameModule, saveModules, type ScoreModule } from './legato/modules';
+import { deleteMeasures } from './legato/splice';
 import { beatsPerBar } from './legato/metronome';
 import { MetronomeDialog } from './components/MetronomeDialog';
 import { centerLyrics, closestLyric, drawOverlay } from './legato/overlay';
@@ -58,13 +48,6 @@ import {
 import {
   headerNotes,
 } from './app/headerNotes';
-import {
-  patchJob,
-  type PatchJob,
-  type VoiceMapPrompt,
-  clefLabel,
-  patchWhere,
-} from './app/patch';
 import { useMediaQuery, useStoredChoice } from './app/hooks';
 import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
@@ -72,11 +55,15 @@ import { ScoreBar } from './components/ScoreBar';
 import { SharePanels } from './components/SharePanels';
 import { setZoom, useView, zoomBy } from './stores/view';
 import { useScore } from './stores/score';
+import { addExternalScore, closePatch, importDialogOpen, useImporter } from './stores/importer';
+import { VoiceMapDialog } from './components/dialogs/VoiceMapDialog';
+import { RouteDialog } from './components/dialogs/RouteDialog';
+import { ImportStatus } from './components/ImportStatus';
 import { useParts, usePartVoices, useSavedParts } from './stores/parts';
 import { deleteVoice, duplicateVoiceAt, moveVoiceBy, pickInstrument, pickTransposition, updatePractice } from './app/voices';
 import { SettingsDrawer } from './components/settings/SettingsDrawer';
 import { NotesDialog } from './components/dialogs/NotesDialog';
-import { getSrc, setSrc, updateLibrary, useLibrary } from './stores/library';
+import { setSrc, updateLibrary, useLibrary } from './stores/library';
 import {
   applyEdit,
   clearRange,
@@ -154,13 +141,6 @@ export default function App() {
   // Playback start point (the "caret"), set by clicking a note.
   // Touch screens have no Shift key: the next tap extends the selection instead.
   const [tune, setTune] = useState<TuneObject | null>(null);
-  const [importing, setImporting] = useState<string | null>(null);
-  const [importProgress, setImportProgress] = useState('');
-  const importAbortRef = useRef<AbortController | null>(null);
-  // An image waiting for the person to pick how it is recognized.
-  const [routeFile, setRouteFile] = useState<File | null>(null);
-  // A correction batch that still needs a recognition route for its photos.
-  const [routePatch, setRoutePatch] = useState<File[] | null>(null);
   // Editing on the staff: on/off, the selected note, and the length new notes get.
   // Phones: 100% fills the screen width (half of a phone is too small to tap notes).
   const narrow = useMediaQuery('(max-width: 700px)');
@@ -218,34 +198,8 @@ export default function App() {
   });
 
   const src = currentScore(lib).src;
-  const patchRef = useRef<PatchJob | null>(null);
-  const patchInputRef = useRef<HTMLInputElement>(null);
   // Digit keys: fixed notes (1 = C … 7 = B) or degrees of the key (簡譜 movable do).
   const [solfege, setSolfege] = useStoredChoice('legato:solfege', ['fixed', 'movable'], 'fixed');
-  const [patchMode, setPatchMode] = useStoredChoice('legato:patchMode', ['replace', 'insert'], 'replace');
-  const [patchFrom, setPatchFrom] = useState('');
-  const [patchTo, setPatchTo] = useState('');
-  const [insertWhere, setInsertWhere] = useStoredChoice('legato:insertWhere', ['start', 'before', 'end'], 'start');
-  const [insertBefore, setInsertBefore] = useState('');
-  const [patchHot, setPatchHot] = useState(false);
-  const [patchFiles, setPatchFiles] = useState<File[]>([]);
-  const [modules, setModules] = useState<ScoreModule[]>(loadModules);
-  const [modulesOpen, setModulesOpen] = useState(false);
-  const modulesOpenRef = useRef(false);
-  modulesOpenRef.current = modulesOpen;
-  const [moduleDraft, setModuleDraft] = useState<{ id: string; name: string } | null>(null);
-  const skipModuleName = useRef(false);
-  const [voiceMap, setVoiceMap] = useState<VoiceMapPrompt | null>(null);
-  // Scores imported before modules existed still live in the library. Keep them once.
-  useEffect(() => {
-    if (localStorage.getItem('legato:modules') !== null) return;
-    let next: ScoreModule[] = [];
-    for (const project of lib.projects) {
-      for (const score of project.scores) next = rememberModule(next, score.src);
-    }
-    saveModules(next);
-    setModules(next);
-  }, [lib.projects]);
 
   const parsed = useScore((s) => s.parsed);
   const notes = useMemo(() => headerNotes(src), [src]);
@@ -1447,7 +1401,7 @@ export default function App() {
   keysRef.current = (e) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.closest('input, textarea, select, [contenteditable]') || t.closest('[role="dialog"]'))) return;
-    if (panel.settings || panel.library || panel.export || panel.notes || panel.info || routeFile || routePatch || voiceMap)
+    if (panel.settings || panel.library || panel.export || panel.notes || panel.info || importDialogOpen())
       return;
     // Undo / redo: Command+Z and Control+Z both step back. Shift, or Y, steps forward.
     const mod = e.metaKey || e.ctrlKey;
@@ -1502,7 +1456,7 @@ export default function App() {
       if (playing) pause();
       else void play(pausedAt ?? undefined);
     } else if (e.key === 'Escape') {
-      if (modulesOpenRef.current) {
+      if (useImporter.getState().railOpen) {
         closePatch();
         return;
       }
@@ -1549,363 +1503,7 @@ export default function App() {
 
   useEffect(() => () => stop(), []);
 
-  const closePatch = () => {
-    modulesOpenRef.current = false;
-    setModulesOpen(false);
-    setPatchHot(false);
-    setPatchFiles([]);
-    setModuleDraft(null);
-  };
-  const addPatchFiles = (list: ArrayLike<File>) => {
-    const next = Array.from(list);
-    if (next.length) setPatchFiles((cur) => [...cur, ...next]);
-  };
-  const movePatchFile = (index: number, dir: -1 | 1) => {
-    setPatchFiles((cur) => {
-      const to = index + dir;
-      if (to < 0 || to >= cur.length) return cur;
-      const next = cur.slice();
-      const [item] = next.splice(index, 1);
-      next.splice(to, 0, item);
-      return next;
-    });
-  };
 
-  useEffect(() => {
-    if (!routeFile && !routePatch) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      patchRef.current = null;
-      setRouteFile(null);
-      setRoutePatch(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [routeFile, routePatch]);
-
-
-  // Always build one row per voice: the stored list can be empty or short
-  // (it is reset when switching scores), and a missing row means the defaults.
-
-  const onImport = async (file: File) => {
-    if (importing) return;
-    // An image can go to Audiveris (clean scans) or to an AI (casual photos): ask.
-    if (OMR_URL && isScoreImage(file)) {
-      setRouteFile(file);
-      return;
-    }
-    await runImport(file);
-  };
-
-  const chooseRoute = (route: Route) => {
-    const batch = routePatch;
-    const file = routeFile;
-    setRouteFile(null);
-    setRoutePatch(null);
-    const files = batch ?? (file ? [file] : []);
-    if (!files.length) return;
-    // The built-in AI recognizer only exists on the dev server; online, use the person's own AI chat.
-    if (route === 'ai' && !import.meta.env.DEV) {
-      patchRef.current = null;
-      if (batch && batch.length > 1) {
-        showToast(tr("線上版的 AI 轉換一次只能處理一個檔案。請改用自動辨識，或一次修正一頁。"));
-        return;
-      }
-      openPanel('externalAi');
-      showToast(tr("照著步驟複製指令，再把《{name}》拖進 AI 對話", { name: files[0].name }));
-      return;
-    }
-    if (batch) void runPatch(batch, route);
-    else void runImport(file!, route);
-  };
-
-  const runImport = (file: File, route?: Route) =>
-    track(file.name, (signal) => importFile(file, setImportProgress, route, signal));
-
-  const keepModule = (text: string) => {
-    setModules((prev) => {
-      const next = rememberModule(prev, text);
-      if (next !== prev) saveModules(next);
-      return next;
-    });
-  };
-
-  const rememberScore = recordUndo;
-
-  const finishPatch = (text: string) => {
-    const patch = patchRef.current;
-    patchRef.current = null;
-    if (!patch) return false;
-    keepModule(text);
-    const result =
-      patch.mode === 'insert'
-        ? insertScore(getSrc(), text, patch.at)
-        : spliceScore(getSrc(), text, patch.from, patch.to);
-    if (result.ok) {
-      rememberScore();
-      setSrc(result.src);
-      setRange(null);
-      showToast(tr("已用匯入{p0}，放進 {brought} 小節。⌘Z 或 Ctrl+Z 可以復原。", { p0: patchWhere(patch), brought: result.brought }));
-      return true;
-    }
-    if (result.mappable) {
-      const base = scoreVoices(getSrc());
-      const incoming = scoreVoices(text);
-      setVoiceMap({
-        text,
-        job: patch,
-        reason: result.reason,
-        base,
-        incoming,
-        mapping: incoming.map((_, i) => (i < base.length ? i : -1)),
-      });
-      return true;
-    }
-    updateLibrary((l) => actions.addScore(l, l.current.projectId, text));
-    showToast(tr("{reason}已另外存成一份新的譜。", { reason: result.reason }));
-    return true;
-  };
-
-  const keepImported = (prompt: VoiceMapPrompt, reason = prompt.reason) => {
-    setVoiceMap(null);
-    updateLibrary((l) => actions.addScore(l, l.current.projectId, prompt.text));
-    showToast(tr("{reason}已另外存成一份新的譜。", { reason: reason }));
-  };
-
-  const applyVoiceMap = () => {
-    if (!voiceMap) return;
-    if (!voiceMap.mapping.some((n) => n >= 0)) {
-      showToast(tr("請至少對上一個聲部。"));
-      return;
-    }
-    const result =
-      voiceMap.job.mode === 'insert'
-        ? insertScore(getSrc(), voiceMap.text, voiceMap.job.at, voiceMap.mapping)
-        : spliceScore(getSrc(), voiceMap.text, voiceMap.job.from, voiceMap.job.to, voiceMap.mapping);
-    if (!result.ok) {
-      keepImported(voiceMap, result.reason);
-      return;
-    }
-    setVoiceMap(null);
-    rememberScore();
-    setSrc(result.src);
-    setRange(null);
-    showToast(tr("已用匯入{p0}，放進 {brought} 小節。⌘Z 或 Ctrl+Z 可以復原。", { p0: patchWhere(voiceMap.job), brought: result.brought }));
-  };
-
-  useEffect(() => {
-    if (!voiceMap) return;
-    const prompt = voiceMap;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      setVoiceMap(null);
-      updateLibrary((l) => actions.addScore(l, l.current.projectId, prompt.text));
-      showToast(tr("{reason}已另外存成一份新的譜。", { reason: prompt.reason }));
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [voiceMap]);
-
-  /** Show the busy banner while `work` runs (cancellable), then add the score it produces. */
-  const track = async (name: string, work: (signal: AbortSignal) => Promise<ImportOutcome>) => {
-    const abort = new AbortController();
-    importAbortRef.current = abort;
-    setImporting(name);
-    setImportProgress('');
-    let outcome: ImportOutcome;
-    try {
-      outcome = await work(abort.signal);
-    } catch (err) {
-      setImporting(null);
-      patchRef.current = null;
-      showToast(abort.signal.aborted ? tr("已取消辨識《{name}》", { name: name }) : tr((err as Error).message));
-      return;
-    } finally {
-      importAbortRef.current = null;
-    }
-    setImporting(null);
-    if (finishPatch(outcome.text)) return;
-    keepModule(outcome.text);
-    updateLibrary((l) => actions.addScore(l, l.current.projectId, outcome.text));
-    const n = headerNotes(outcome.text).length + parseLegato(outcome.text).errors.length;
-    const message = n ? tr("{message}（有 {n} 個提醒）", { message: outcome.message, n: n }) : outcome.message;
-    showToast(tr(message), n ? { label: tr("查看"), run: () => openPanel('notes') } : undefined);
-  };
-
-  const runPatch = async (files: File[], route?: Route) => {
-    const abort = new AbortController();
-    importAbortRef.current = abort;
-    setImportProgress('');
-    const texts: string[] = [];
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        setImporting(files.length > 1 ? tr("第 {p0}/{length} 個《{name}》", { p0: i + 1, length: files.length, name: file.name }) : file.name);
-        const outcome = await importFile(
-          file,
-          setImportProgress,
-          isScoreImage(file) ? route : undefined,
-          abort.signal,
-        );
-        texts.push(outcome.text);
-      }
-    } catch (err) {
-      setImporting(null);
-      patchRef.current = null;
-      showToast(abort.signal.aborted ? tr("已取消辨識") : tr((err as Error).message));
-      return;
-    } finally {
-      importAbortRef.current = null;
-    }
-    setImporting(null);
-    let text = texts[0] ?? '';
-    if (texts.length > 1) {
-      const joined = joinScores(texts);
-      if (!joined.ok) {
-        patchRef.current = null;
-        texts.forEach(keepModule);
-        updateLibrary((l) => texts.reduce((acc, part) => actions.addScore(acc, acc.current.projectId, part), l));
-        showToast(tr("{reason}這 {length} 個檔案已另外各存成一份新的譜。", { reason: joined.reason, length: texts.length }));
-        return;
-      }
-      text = joined.src;
-    }
-    finishPatch(text);
-  };
-
-  const beginPatch = () => {
-    const files = patchFiles;
-    if (files.length === 0 || importing) return;
-    const job = patchJob(patchMode, patchFrom, patchTo, insertWhere, insertBefore, totalMeasures);
-    if (!job.ok) {
-      showToast(tr(job.reason));
-      return;
-    }
-    patchRef.current = job.job;
-    closePatch();
-    if (OMR_URL && files.some(isScoreImage)) {
-      setRoutePatch(files);
-      return;
-    }
-    void runPatch(files);
-  };
-
-  const beginModule = (mod: ScoreModule) => {
-    if (importing) return;
-    const job = patchJob(patchMode, patchFrom, patchTo, insertWhere, insertBefore, totalMeasures);
-    if (!job.ok) {
-      showToast(tr(job.reason));
-      return;
-    }
-    patchRef.current = job.job;
-    closePatch();
-    finishPatch(mod.src);
-  };
-
-  const dropModule = (id: string) => {
-    setModules((prev) => {
-      const next = prev.filter((m) => m.id !== id);
-      saveModules(next);
-      return next;
-    });
-    setModuleDraft((cur) => (cur?.id === id ? null : cur));
-  };
-
-  const cancelModuleName = () => {
-    skipModuleName.current = true;
-    setModuleDraft(null);
-  };
-
-  const commitModuleName = () => {
-    if (skipModuleName.current) {
-      skipModuleName.current = false;
-      return;
-    }
-    const draft = moduleDraft;
-    setModuleDraft(null);
-    if (!draft) return;
-    const name = draft.name.trim();
-    if (!name) return;
-    setModules((prev) => {
-      const next = renameModule(prev, draft.id, name);
-      if (next !== prev) saveModules(next);
-      return next;
-    });
-  };
-
-  const openPatch = () => {
-    if (activeRange) {
-      setPatchFrom(String(activeRange.from));
-      setPatchTo(String(activeRange.to));
-      setInsertBefore(String(activeRange.from));
-    }
-    setModulesOpen(true);
-  };
-  const onImportRef = useRef(onImport);
-  onImportRef.current = onImport;
-
-  // A recognition still waiting on the server from before a reload: keep waiting for it.
-  const trackRef = useRef(track);
-  trackRef.current = track;
-  const resumedRef = useRef(false);
-  useEffect(() => {
-    if (resumedRef.current) return; // dev StrictMode runs effects twice
-    resumedRef.current = true;
-    const job = pendingRecognition();
-    if (job) void trackRef.current(job.name, (signal) => resumeRecognition(job, setImportProgress, signal));
-  }, []);
-
-  // Drop a file anywhere on the page to import it.
-  const [dragging, setDragging] = useState(false);
-  useEffect(() => {
-    let depth = 0;
-    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-    const onEnter = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      if (modulesOpenRef.current) return;
-      depth++;
-      setDragging(true);
-    };
-    const onOver = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-    };
-    const onLeave = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      depth = Math.max(0, depth - 1);
-      if (depth === 0) setDragging(false);
-    };
-    const onDrop = (e: DragEvent) => {
-      const dropped = Array.from(e.dataTransfer?.files ?? []);
-      if (!dropped.length) return;
-      e.preventDefault();
-      depth = 0;
-      setDragging(false);
-      if (modulesOpenRef.current) {
-        if ((e.target as Element | null)?.closest?.('.patch-drop')) return;
-        setPatchFiles((cur) => [...cur, ...dropped]);
-        setPatchHot(false);
-        return;
-      }
-      const file = e.dataTransfer?.files[0];
-      if (file) {
-        closePanel('library');
-        void onImportRef.current(file);
-      }
-    };
-    window.addEventListener('dragenter', onEnter);
-    window.addEventListener('dragover', onOver);
-    window.addEventListener('dragleave', onLeave);
-    window.addEventListener('drop', onDrop);
-    return () => {
-      window.removeEventListener('dragenter', onEnter);
-      window.removeEventListener('dragover', onOver);
-      window.removeEventListener('dragleave', onLeave);
-      window.removeEventListener('drop', onDrop);
-    };
-  }, []);
 
   const warnCount = notes.length + parsed.errors.length;
 
@@ -1916,26 +1514,12 @@ export default function App() {
       <main className="workspace">
         <div className="workspace-main">
         <section className="score-pane">
-          <input
-            ref={patchInputRef}
-            type="file"
-            hidden
-            multiple
-            accept=".txt,.legato,.abc,.musicxml,.mxl,.xml,text/plain,application/pdf,image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif"
-            onChange={(e) => {
-              const files = e.target.files;
-              e.target.value = '';
-              if (files) addPatchFiles(files);
-            }}
-          />
           <div className="score-bar">
             <ScoreBar
               pickedCount={pickedLive.length}
               activeRange={activeRange}
               bpm={bpm}
               keyName={currentKeyName}
-              importing={importing !== null}
-              onPatch={openPatch}
               onCut={cutMeasures}
             />
             {editing && (
@@ -2055,38 +1639,7 @@ export default function App() {
           />
         )}
         </div>
-        {modulesOpen && (
-          <ModuleRail
-            modules={modules}
-            totalMeasures={totalMeasures}
-            mode={patchMode}
-            onMode={setPatchMode}
-            from={patchFrom}
-            onFrom={setPatchFrom}
-            to={patchTo}
-            onTo={setPatchTo}
-            where={insertWhere}
-            onWhere={setInsertWhere}
-            before={insertBefore}
-            onBefore={setInsertBefore}
-            files={patchFiles}
-            hot={patchHot}
-            importing={importing !== null}
-            onBrowse={() => patchInputRef.current?.click()}
-            onAddFiles={addPatchFiles}
-            onHot={setPatchHot}
-            onMoveFile={movePatchFile}
-            onRemoveFile={(index) => setPatchFiles((cur) => cur.filter((_, j) => j !== index))}
-            onStart={beginPatch}
-            draft={moduleDraft}
-            onDraft={setModuleDraft}
-            onCommitName={commitModuleName}
-            onCancelName={cancelModuleName}
-            onUse={beginModule}
-            onDrop={dropModule}
-            onClose={closePatch}
-          />
-        )}
+        <ModuleRail totalMeasures={totalMeasures} />
       </main>
 
       <SharePanels />
@@ -2132,10 +1685,7 @@ export default function App() {
         />
       )}
 
-      <LibraryDrawer
-        onImport={(f) => void onImport(f)}
-        importing={importing !== null}
-      />
+      <LibraryDrawer />
 
       <MetronomeDialog
         bpm={metroBpm}
@@ -2154,34 +1704,9 @@ export default function App() {
         }}
       />
 
-      <ExternalAi
-        onCreate={(text, message) => {
-          keepModule(text);
-          updateLibrary((l) => actions.addScore(l, l.current.projectId, text));
-          showToast(tr(message));
-        }}
-      />
+      <ExternalAi onCreate={addExternalScore} />
 
-      {dragging && (
-        <div className="drop-zone" aria-hidden>
-          <div className="drop-card">
-            <strong>{tr("放開就匯入")}</strong>
-            <span>{tr("MusicXML、ABC、Legato 文字檔、PDF 或照片")}</span>
-          </div>
-        </div>
-      )}
-
-      {importing && (
-        <div className="busy" role="status">
-          <span className="spinner" aria-hidden />
-          {importProgress
-            ? `《${importing}》${importProgress}`
-            : tr("正在辨識《{importing}》，通常需要 1 到 3 分鐘…", { importing: importing })}
-          <button className="ghost small" onClick={() => importAbortRef.current?.abort()}>
-            {tr("取消")}
-          </button>
-        </div>
-      )}
+      <ImportStatus />
 
       <SettingsDrawer />
 
@@ -2204,110 +1729,9 @@ export default function App() {
       />
 
 
-      <div className={`modal-root ${voiceMap ? 'open' : ''}`} inert={!voiceMap}>
-        <div className="modal-backdrop" onClick={() => voiceMap && keepImported(voiceMap)} />
-        <div className="modal patch-dialog" role="dialog" aria-modal="true" aria-label={tr("聲部對應")}>
-          <header className="modal-head">
-            <div className="modal-title">
-              <h2>{tr("聲部對不上")}</h2>
-              <span className="modal-sub">{voiceMap ? patchWhere(voiceMap.job) : ''}</span>
-            </div>
-            <button className="icon" onClick={() => voiceMap && keepImported(voiceMap)} aria-label={tr("關閉")}>
-              ✕
-            </button>
-          </header>
-          <div className="modal-body">
-            <p className="setting-note">{voiceMap?.reason}{tr("請選擇每個匯入聲部要接到這份譜的哪一部。")}</p>
-            <div className="map-list">
-              {voiceMap?.incoming.map((voice, i) => (
-                <label key={`${voice.name}:${i}`} className="map-row">
-                  <span>
-                    {voice.name}
-                    <small>{clefLabel(voice.clef)}</small>
-                  </span>
-                  <select
-                    value={voiceMap.mapping[i]}
-                    aria-label={tr("{name} 對到哪個聲部", { name: voice.name })}
-                    onChange={(e) => {
-                      const target = Number(e.target.value);
-                      setVoiceMap((cur) => {
-                        if (!cur) return cur;
-                        const mapping = cur.mapping.slice();
-                        if (target >= 0) {
-                          const other = mapping.indexOf(target);
-                          if (other >= 0 && other !== i) mapping[other] = -1;
-                        }
-                        mapping[i] = target;
-                        return { ...cur, mapping };
-                      });
-                    }}
-                  >
-                    <option value={-1}>{tr("不使用")}</option>
-                    {voiceMap.base.map((part, j) => (
-                      <option key={j} value={j}>
-                        {part.name}（{clefLabel(part.clef)}）
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
-            </div>
-            <p className="setting-note">{tr("沒對到的聲部維持原樣。小節數不一樣時，會用休止符補齊或截掉，讓各聲部仍然對齊。")}</p>
-          </div>
-          <footer className="modal-foot">
-            <button type="button" className="ghost" onClick={() => voiceMap && keepImported(voiceMap)}>
-              {tr("另存新譜")}
-            </button>
-            <button type="button" onClick={applyVoiceMap} disabled={!voiceMap?.mapping.some((n) => n >= 0)}>
-              {tr("照這個對應修正")}
-            </button>
-          </footer>
-        </div>
-      </div>
+      <VoiceMapDialog />
 
-      <div className={`modal-root ${routeFile || routePatch ? 'open' : ''}`} inert={!routeFile && !routePatch}>
-        <div
-          className="modal-backdrop"
-          onClick={() => {
-            patchRef.current = null;
-            setRouteFile(null);
-            setRoutePatch(null);
-          }}
-        />
-        <div className="modal route-dialog" role="dialog" aria-modal="true" aria-label={tr("選擇辨識方式")}>
-          <header className="modal-head">
-            <div className="modal-title">
-              <h2>{(routePatch?.filter(isScoreImage).length ?? 0) > 1 ? tr("這些照片要怎麼辨識？") : tr("這張圖要怎麼辨識？")}</h2>
-              <span className="modal-sub">
-                {routePatch
-                  ? tr("{length} 張照片", { length: routePatch.filter(isScoreImage).length })
-                  : routeFile?.name}
-              </span>
-            </div>
-            <button
-              className="icon"
-              onClick={() => {
-                patchRef.current = null;
-                setRouteFile(null);
-                setRoutePatch(null);
-              }}
-              aria-label={tr("關閉")}
-            >
-              ✕
-            </button>
-          </header>
-          <div className="modal-body route-choices">
-            <button className="route-choice" onClick={() => chooseRoute('omr')}>
-              <strong>{tr("自動辨識")}</strong>
-              <span>{tr("掃描檔、樂譜軟體輸出的圖、清楚的截圖，或正面平拍、光線均勻的照片")}</span>
-            </button>
-            <button className="route-choice" onClick={() => chooseRoute('ai')}>
-              <strong>{tr("AI 轉換")}</strong>
-              <span>{tr("隨手拍的照片：有點歪、有陰影、紙張彎曲也比較能處理")}</span>
-            </button>
-          </div>
-        </div>
-      </div>
+      <RouteDialog />
 
       {shareChoice && (
         <div className="modal-root open">

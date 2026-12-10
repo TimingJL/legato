@@ -9,12 +9,16 @@ import { connectEditorToLibrary } from './stores/editor'
 import { connectSystemTheme } from './stores/ui'
 import { connectScore } from './stores/score'
 import { connectPartsToLibrary } from './stores/parts'
+import { connectDragAndDrop, resumePendingRecognition, seedModulesFromLibrary } from './stores/importer'
 
 installTooltips()
 connectLibraryStorage()
 connectEditorToLibrary()
 connectScore()
 connectPartsToLibrary()
+seedModulesFromLibrary()
+connectDragAndDrop()
+resumePendingRecognition()
 connectSystemTheme()
 
 createRoot(document.getElementById('root')!).render(

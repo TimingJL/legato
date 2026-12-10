@@ -2,6 +2,25 @@ import { useEffect, useMemo, useRef } from 'react';
 import abcjs from 'abcjs';
 import { parseLegato } from '../legato/format';
 import type { ScoreModule } from '../legato/modules';
+import {
+  addPatchFiles,
+  beginModule,
+  beginPatch,
+  cancelModuleName,
+  closePatch,
+  commitModuleName,
+  dropModule,
+  movePatchFile,
+  removePatchFile,
+  setInsertBefore,
+  setInsertWhere,
+  setModuleDraft,
+  setPatchFrom,
+  setPatchHot,
+  setPatchMode,
+  setPatchTo,
+  useImporter,
+} from '../stores/importer';
 import { t as tr } from '../i18n';
 
 
@@ -28,38 +47,56 @@ function ModuleThumb({ src }: { src: string }) {
   return <div className="module-thumb" ref={ref} />;
 }
 
-export function ModuleRail(props: {
-  modules: ScoreModule[];
-  totalMeasures: number;
-  mode: 'replace' | 'insert';
-  onMode: (mode: 'replace' | 'insert') => void;
-  from: string;
-  onFrom: (value: string) => void;
-  to: string;
-  onTo: (value: string) => void;
-  where: 'start' | 'before' | 'end';
-  onWhere: (where: 'start' | 'before' | 'end') => void;
-  before: string;
-  onBefore: (value: string) => void;
-  files: File[];
-  hot: boolean;
-  importing: boolean;
-  onBrowse: () => void;
-  onAddFiles: (files: FileList) => void;
-  onHot: (hot: boolean) => void;
-  onMoveFile: (index: number, dir: -1 | 1) => void;
-  onRemoveFile: (index: number) => void;
-  onStart: () => void;
-  draft: { id: string; name: string } | null;
-  onDraft: (draft: { id: string; name: string } | null) => void;
-  onCommitName: () => void;
-  onCancelName: () => void;
-  onUse: (mod: ScoreModule) => void;
-  onDrop: (id: string) => void;
-  onClose: () => void;
-}) {
+/** The "用匯入修正" panel: replace or insert measures from new files or from a module imported before. */
+export function ModuleRail({ totalMeasures }: { totalMeasures: number }) {
+  const state = useImporter();
+  const fileInput = useRef<HTMLInputElement>(null);
+  if (!state.railOpen) return null;
+  // The panel's controls, from the importer store.
+  const props = {
+    totalMeasures,
+    modules: state.modules,
+    mode: state.mode,
+    onMode: setPatchMode,
+    from: state.from,
+    onFrom: setPatchFrom,
+    to: state.to,
+    onTo: setPatchTo,
+    where: state.where,
+    onWhere: setInsertWhere,
+    before: state.before,
+    onBefore: setInsertBefore,
+    files: state.files,
+    hot: state.hot,
+    importing: state.importing !== null,
+    onBrowse: () => fileInput.current?.click(),
+    onAddFiles: addPatchFiles,
+    onHot: setPatchHot,
+    onMoveFile: movePatchFile,
+    onRemoveFile: removePatchFile,
+    onStart: () => beginPatch(totalMeasures),
+    draft: state.moduleDraft,
+    onDraft: setModuleDraft,
+    onCommitName: commitModuleName,
+    onCancelName: cancelModuleName,
+    onUse: (mod: ScoreModule) => beginModule(mod, totalMeasures),
+    onDrop: dropModule,
+    onClose: closePatch,
+  };
   return (
     <aside className="module-rail" aria-label={tr("用匯入修正")}>
+      <input
+        ref={fileInput}
+        type="file"
+        hidden
+        multiple
+        accept=".txt,.legato,.abc,.musicxml,.mxl,.xml,text/plain,application/pdf,image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,.heic,.heif"
+        onChange={(e) => {
+          const files = e.target.files;
+          e.target.value = '';
+          if (files) addPatchFiles(files);
+        }}
+      />
       <header className="module-rail-head">
         <div>
           <h2>{tr("用匯入修正")}</h2>
