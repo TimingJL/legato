@@ -110,10 +110,7 @@ import {
   ZOOM_STEPS,
   PANE_FRACTION_AT_100,
   type PageWidth,
-  type SettingsTab,
   SETTINGS_TABS,
-  SETTINGS_TAB_KEY,
-  initialSettingsTab,
   PAGE_WIDTH_KEY,
   PAGE_MAX_WIDTH,
   initialPageWidth,
@@ -138,6 +135,8 @@ import { useMediaQuery, useStoredChoice } from './app/hooks';
 import { LayoutSettings } from './components/settings/LayoutSettings';
 import { PracticeSettings } from './components/settings/PracticeSettings';
 import { SourceSettings } from './components/settings/SourceSettings';
+import { Toast } from './components/Toast';
+import { closePanel, openPanel, openSettings, pickSettingsTab, toast as showToast, useUi } from './stores/ui';
 
 
 const EMPTY_PARTS: PartScore[] = [];
@@ -148,23 +147,13 @@ function initialLibrary(): Library {
 
 export default function App() {
   const [lib, setLib] = useState<Library>(initialLibrary);
-  const [libraryOpen, setLibraryOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
   // A library score other than the open one, when exporting from the library.
   const [exportOther, setExportOther] = useState<{ id: string; src: string } | null>(null);
   const [concert, setConcert] = useState(false);
   const [barNumbers, setBarNumbers] = useState<BarNumbers>(initialBars);
   const [layout, setLayout] = useState<Layout>(initialLayout);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>(initialSettingsTab);
-  const pickSettingsTab = (t: SettingsTab) => {
-    setSettingsTab(t);
-    try {
-      localStorage.setItem(SETTINGS_TAB_KEY, t);
-    } catch {
-      /* storage unavailable */
-    }
-  };
+  const panel = useUi((u) => u.open);
+  const settingsTab = useUi((u) => u.settingsTab);
   const [pageWidth, setPageWidthState] = useState<PageWidth>(initialPageWidth);
   const setPageWidth = (w: PageWidth) => {
     setPageWidthState(w);
@@ -208,7 +197,6 @@ export default function App() {
     }
   };
   const [metroSolo, setMetroSolo] = useState(false);
-  const [metroOpen, setMetroOpen] = useState(false);
   const [metroBpm, setMetroBpm] = useState(() => storedNum('legato:metroBpm', 100, 30, 300));
   const [metroBeats, setMetroBeats] = useState(() => storedNum('legato:metroBeats', 4, 1, 12));
   const [place, setPlace] = useState<{ measure: number; beat: number } | null>(null);
@@ -238,12 +226,6 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [practice, setPractice] = useState<Practice[]>([]);
   const [tune, setTune] = useState<TuneObject | null>(null);
-  const [toast, setToast] = useState('');
-  // A button on the toast; shown only with the message it was set for.
-  const [toastAction, setToastAction] = useState<{ for: string; label: string; run: () => void } | null>(null);
-  const [notesOpen, setNotesOpen] = useState(false);
-  const [infoOpen, setInfoOpen] = useState(false);
-  const closeInfo = useCallback(() => setInfoOpen(false), []);
   // While playing: keep scrolling the score to the notes being played.
   // Playback follows the lit notes unless the listener turns it off.
   const [follow, setFollow] = useState(true);
@@ -266,7 +248,6 @@ export default function App() {
   // Voice waiting for a second click to confirm deletion (settings drawer).
   const [confirmVoice, setConfirmVoice] = useState<number | null>(null);
   // Menu opened by clicking a voice name on the score.
-  const [externalOpen, setExternalOpen] = useState(false);
   const [voiceMenu, setVoiceMenu] = useState<{ voice: number; left: number; top: number } | null>(null);
   const [inputDur, setInputDur] = useState(1 / 4);
   const { actions: history, canUndo, canRedo } = useHistory<{ src: string; sel: E.Sel | null }>();
@@ -429,10 +410,10 @@ export default function App() {
     const match = findShared(libRef.current, shared);
     if (!match) {
       setLib((l) => actions.addScore(l, l.current.projectId, shared));
-      setToast(tr("已把分享的譜加到你的譜庫"));
+      showToast(tr("已把分享的譜加到你的譜庫"));
     } else if (match.same) {
       setLib((l) => actions.open(l, match.projectId, match.scoreId));
-      setToast(tr("這份譜已經在你的譜庫裡了，直接幫你打開"));
+      showToast(tr("這份譜已經在你的譜庫裡了，直接幫你打開"));
     } else setShareChoice({ src: shared, match });
   };
   const receiveSharedRef = useRef(receiveShared);
@@ -448,7 +429,7 @@ export default function App() {
       clearHash();
       void reading.then((shared) => {
         if (shared) receiveSharedRef.current(shared);
-        else setToast(tr("這個分享連結打不開，可能被截斷了。請對方改傳檔案。"));
+        else showToast(tr("這個分享連結打不開，可能被截斷了。請對方改傳檔案。"));
       });
     };
     onHash();
@@ -458,7 +439,7 @@ export default function App() {
       window.history.replaceState(null, '', '/' + window.location.search);
       scoreFromShortLink(id)
         .then((shared) => receiveSharedRef.current(shared))
-        .catch((e: Error) => setToast(tr(e.message)));
+        .catch((e: Error) => showToast(tr(e.message)));
     }
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -910,7 +891,7 @@ export default function App() {
         });
       } catch (err) {
         setLoading(false);
-        setToast(tr("載入音色失敗：{message}", { message: (err as Error).message }));
+        showToast(tr("載入音色失敗：{message}", { message: (err as Error).message }));
         return;
       }
       // Stopped, or another play started, while the instruments loaded.
@@ -1055,7 +1036,7 @@ export default function App() {
     if (!place) return;
     const from = Math.min(place.from, starts.length - 1);
     const to = Math.min(Math.max(place.to, from), starts.length - 1);
-    setNotesOpen(false);
+    closePanel('notes');
     setCaret(null);
     setExtendNext(false);
     setRange({ from, to });
@@ -1104,8 +1085,8 @@ export default function App() {
     const still = new Set(checkScore(next).map((i) => i.message));
     next = dropHeaderNote(next, (line) => !done.has(line) && (!/^Music Line:/.test(line) || still.has(line)));
     apply({ src: next, sel: null });
-    setNotesOpen(false);
-    setToast(
+    closePanel('notes');
+    showToast(
       tr("已把 {n} 個拍數不對的小節調整成剛好一小節，請對照原譜（按 ⌘Z / Ctrl+Z 可以復原）", { n: done.size }),
     );
   };
@@ -1113,7 +1094,7 @@ export default function App() {
   /** Apply the import rules again to this score as it is (no re-import), as one undoable change. */
   const recheckScore = () => {
     const r = recheck(src);
-    setNotesOpen(false);
+    closePanel('notes');
     const fixed = [
       r.triplets ? tr("{n} 個被讀壞的三連音", { n: r.triplets }) : '',
       r.measures ? tr("{n} 個小節的拍數", { n: r.measures }) : '',
@@ -1122,7 +1103,7 @@ export default function App() {
       r.trills ? tr("{n} 個人聲聲部的顫音（tr）", { n: r.trills }) : '',
     ].filter(Boolean);
     if (r.src !== src) apply({ src: r.src, sel: null });
-    setToast(
+    showToast(
       (fixed.length ? tr("已修正 {list}", { list: fixed.join('、') }) : tr("沒有可以自動修正的地方")) +
         (r.left ? tr("；還有 {n} 個地方要對照原譜，列在提醒裡", { n: r.left }) : tr("；沒有其他提醒了")) +
         (r.src !== src ? tr("（按 ⌘Z / Ctrl+Z 可以復原）") : ''),
@@ -1136,14 +1117,14 @@ export default function App() {
     if (!place || voice === undefined) return;
     const edit = E.fitMeasureLength(env, voice, place.from);
     if (!edit) {
-      setToast(tr("這一小節的拍數已經對了"));
+      showToast(tr("這一小節的拍數已經對了"));
       return;
     }
     // Drop this reminder, and the parser's own warnings the fix made go away.
     const still = new Set(checkScore(edit.src).map((i) => i.message));
     const next = dropHeaderNote(edit.src, (line) => line !== text && (!/^Music Line:/.test(line) || still.has(line)));
     apply({ src: next, sel: null });
-    setToast(
+    showToast(
       tr("已把 {voice} 第 {measure} 小節調整成剛好一小節，請對照原譜（按 ⌘Z / Ctrl+Z 可以復原）", {
         voice: score.voices[voice].name,
         measure: place.from,
@@ -1156,7 +1137,7 @@ export default function App() {
     if (!activeRange) return;
     const result = deleteMeasures(src, activeRange.from, activeRange.to);
     if (!result.ok) {
-      setToast(tr(result.reason));
+      showToast(tr(result.reason));
       return;
     }
     if (playing) halt();
@@ -1168,7 +1149,7 @@ export default function App() {
     setExtendNext(false);
     setPausedAt(null);
     const span = activeRange.from === activeRange.to ? tr("第 {from} 小節", { from: activeRange.from }) : tr("第 {from}–{to} 小節", { from: activeRange.from, to: activeRange.to });
-    setToast(tr("已刪除{span}。", { span: span }));
+    showToast(tr("已刪除{span}。", { span: span }));
   };
 
   // Screen movement of the current press. abcjs's own drag distance is not usable
@@ -1485,7 +1466,7 @@ export default function App() {
     // so a melody can be typed straight through; at the end it adds new notes.
     degree: (n: number) => {
       if (!curSel) {
-        setToast(tr("先點一個音，或按「＋」新增一個音"));
+        showToast(tr("先點一個音，或按「＋」新增一個音"));
         return;
       }
       // Drum parts: the digit picks a drum (its staff position) instead of a scale degree.
@@ -1511,7 +1492,7 @@ export default function App() {
       const inst = score.voices[curSel?.voice ?? 0]?.instrument ?? 'piano';
       if (!playing) void player().preview(curSel?.voice ?? 0, inst, midi).catch(() => {});
       if (!curSel) {
-        setToast(tr("先點一個音，或按「＋」新增一個音"));
+        showToast(tr("先點一個音，或按「＋」新增一個音"));
         return;
       }
       if (selDrums) return;
@@ -1619,7 +1600,7 @@ export default function App() {
       for (let n = 2; names.has(name); n++) name = `${inst.label.replace(/\s*[（(].*[）)]\s*/, '')} ${n}`;
       const r = E.addVoice(env, { name, instrument: id, clef: inst.clef, transposition: DEFAULT_TRANSPOSITION[id] });
       apply(r);
-      setToast(tr("已新增聲部「{name}」", { name: name }));
+      showToast(tr("已新增聲部「{name}」", { name: name }));
     },
     removeVoice: () => curSel && deleteVoice(curSel.voice),
     keyFrom: (key: string | null) => {
@@ -1628,7 +1609,7 @@ export default function App() {
       const r = E.setKeyFrom(env, m, key, curSel);
       if (!r) return;
       apply(r);
-      setToast(key ? tr("從第 {m} 小節開始改成 {replace} 的調號", { m: m, replace: key.replace('b', '♭').replace('#', '♯') }) : tr("已取消第 {m} 小節的換調", { m: m }));
+      showToast(key ? tr("從第 {m} 小節開始改成 {replace} 的調號", { m: m, replace: key.replace('b', '♭').replace('#', '♯') }) : tr("已取消第 {m} 小節的換調", { m: m }));
     },
     undo,
     redo,
@@ -1657,7 +1638,7 @@ export default function App() {
     apply({ src: removeVoice(src, i), sel: null });
     setPractice((prev) => withRows(prev).filter((_, j) => j !== i));
     setConfirmVoice(null);
-    setToast(tr("已刪除聲部「{name}」，按 ⌘Z / Ctrl+Z 可以復原", { name: v.name }));
+    showToast(tr("已刪除聲部「{name}」，按 ⌘Z / Ctrl+Z 可以復原", { name: v.name }));
   }
 
   const DUR_KEYS: Record<string, number> = { w: 1, h: 1 / 2, q: 1 / 4, e: 1 / 8, s: 1 / 16 };
@@ -1902,7 +1883,7 @@ export default function App() {
   keysRef.current = (e) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.closest('input, textarea, select, [contenteditable]') || t.closest('[role="dialog"]'))) return;
-    if (settingsOpen || libraryOpen || exportOpen || notesOpen || infoOpen || routeFile || routePatch || voiceMap)
+    if (panel.settings || panel.library || panel.export || panel.notes || panel.info || routeFile || routePatch || voiceMap)
       return;
     // Undo / redo: Command+Z and Control+Z both step back. Shift, or Y, steps forward.
     const mod = e.metaKey || e.ctrlKey;
@@ -2093,18 +2074,11 @@ export default function App() {
   }, [routeFile, routePatch]);
 
   useEffect(() => {
-    if (!notesOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setNotesOpen(false);
+    if (!panel.notes) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closePanel('notes');
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [notesOpen]);
-
-  useEffect(() => {
-    if (!toast) return;
-    const least = toastAction?.for === toast ? 7000 : 2500;
-    const t = window.setTimeout(() => setToast(''), Math.max(least, toast.length * 120));
-    return () => window.clearTimeout(t);
-  }, [toast, toastAction]);
+  }, [panel.notes]);
 
   const commitBpm = (value: number) => {
     if (!Number.isFinite(value)) return;
@@ -2188,12 +2162,12 @@ export default function App() {
       try {
         const link = await copyShareUrl(from, expiry);
         setLastLink({ ...link, src: from, expiry });
-        setToast(tr("分享連結已複製{p0}", { p0: closesNote(link) }));
+        showToast(tr("分享連結已複製{p0}", { p0: closesNote(link) }));
       } catch {
         const link = await shareUrl(from, expiry);
         setLastLink({ ...link, src: from, expiry });
         window.history.replaceState(null, '', link.url);
-        setToast(tr("連結已放到網址列，請手動複製{p0}", { p0: closesNote(link) }));
+        showToast(tr("連結已放到網址列，請手動複製{p0}", { p0: closesNote(link) }));
       }
     });
 
@@ -2207,7 +2181,7 @@ export default function App() {
         setShareMenu(null);
         setQrLink(link);
       } catch {
-        setToast(tr("產生連結失敗，請稍後再試"));
+        showToast(tr("產生連結失敗，請稍後再試"));
       }
     });
 
@@ -2234,11 +2208,11 @@ export default function App() {
     if (route === 'ai' && !import.meta.env.DEV) {
       patchRef.current = null;
       if (batch && batch.length > 1) {
-        setToast(tr("線上版的 AI 轉換一次只能處理一個檔案。請改用自動辨識，或一次修正一頁。"));
+        showToast(tr("線上版的 AI 轉換一次只能處理一個檔案。請改用自動辨識，或一次修正一頁。"));
         return;
       }
-      setExternalOpen(true);
-      setToast(tr("照著步驟複製指令，再把《{name}》拖進 AI 對話", { name: files[0].name }));
+      openPanel('externalAi');
+      showToast(tr("照著步驟複製指令，再把《{name}》拖進 AI 對話", { name: files[0].name }));
       return;
     }
     if (batch) void runPatch(batch, route);
@@ -2273,7 +2247,7 @@ export default function App() {
       rememberScore();
       setSrc(result.src);
       setRange(null);
-      setToast(tr("已用匯入{p0}，放進 {brought} 小節。⌘Z 或 Ctrl+Z 可以復原。", { p0: patchWhere(patch), brought: result.brought }));
+      showToast(tr("已用匯入{p0}，放進 {brought} 小節。⌘Z 或 Ctrl+Z 可以復原。", { p0: patchWhere(patch), brought: result.brought }));
       return true;
     }
     if (result.mappable) {
@@ -2290,20 +2264,20 @@ export default function App() {
       return true;
     }
     setLib((l) => actions.addScore(l, l.current.projectId, text));
-    setToast(tr("{reason}已另外存成一份新的譜。", { reason: result.reason }));
+    showToast(tr("{reason}已另外存成一份新的譜。", { reason: result.reason }));
     return true;
   };
 
   const keepImported = (prompt: VoiceMapPrompt, reason = prompt.reason) => {
     setVoiceMap(null);
     setLib((l) => actions.addScore(l, l.current.projectId, prompt.text));
-    setToast(tr("{reason}已另外存成一份新的譜。", { reason: reason }));
+    showToast(tr("{reason}已另外存成一份新的譜。", { reason: reason }));
   };
 
   const applyVoiceMap = () => {
     if (!voiceMap) return;
     if (!voiceMap.mapping.some((n) => n >= 0)) {
-      setToast(tr("請至少對上一個聲部。"));
+      showToast(tr("請至少對上一個聲部。"));
       return;
     }
     const result =
@@ -2318,7 +2292,7 @@ export default function App() {
     rememberScore();
     setSrc(result.src);
     setRange(null);
-    setToast(tr("已用匯入{p0}，放進 {brought} 小節。⌘Z 或 Ctrl+Z 可以復原。", { p0: patchWhere(voiceMap.job), brought: result.brought }));
+    showToast(tr("已用匯入{p0}，放進 {brought} 小節。⌘Z 或 Ctrl+Z 可以復原。", { p0: patchWhere(voiceMap.job), brought: result.brought }));
   };
 
   useEffect(() => {
@@ -2328,7 +2302,7 @@ export default function App() {
       if (e.key !== 'Escape') return;
       setVoiceMap(null);
       setLib((l) => actions.addScore(l, l.current.projectId, prompt.text));
-      setToast(tr("{reason}已另外存成一份新的譜。", { reason: prompt.reason }));
+      showToast(tr("{reason}已另外存成一份新的譜。", { reason: prompt.reason }));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -2346,7 +2320,7 @@ export default function App() {
     } catch (err) {
       setImporting(null);
       patchRef.current = null;
-      setToast(abort.signal.aborted ? tr("已取消辨識《{name}》", { name: name }) : tr((err as Error).message));
+      showToast(abort.signal.aborted ? tr("已取消辨識《{name}》", { name: name }) : tr((err as Error).message));
       return;
     } finally {
       importAbortRef.current = null;
@@ -2357,8 +2331,7 @@ export default function App() {
     setLib((l) => actions.addScore(l, l.current.projectId, outcome.text));
     const n = headerNotes(outcome.text).length + parseLegato(outcome.text).errors.length;
     const message = n ? tr("{message}（有 {n} 個提醒）", { message: outcome.message, n: n }) : outcome.message;
-    setToast(tr(message));
-    setToastAction(n ? { for: message, label: tr("查看"), run: () => setNotesOpen(true) } : null);
+    showToast(tr(message), n ? { label: tr("查看"), run: () => openPanel('notes') } : undefined);
   };
 
   const runPatch = async (files: File[], route?: Route) => {
@@ -2381,7 +2354,7 @@ export default function App() {
     } catch (err) {
       setImporting(null);
       patchRef.current = null;
-      setToast(abort.signal.aborted ? tr("已取消辨識") : tr((err as Error).message));
+      showToast(abort.signal.aborted ? tr("已取消辨識") : tr((err as Error).message));
       return;
     } finally {
       importAbortRef.current = null;
@@ -2394,7 +2367,7 @@ export default function App() {
         patchRef.current = null;
         texts.forEach(keepModule);
         setLib((l) => texts.reduce((acc, part) => actions.addScore(acc, acc.current.projectId, part), l));
-        setToast(tr("{reason}這 {length} 個檔案已另外各存成一份新的譜。", { reason: joined.reason, length: texts.length }));
+        showToast(tr("{reason}這 {length} 個檔案已另外各存成一份新的譜。", { reason: joined.reason, length: texts.length }));
         return;
       }
       text = joined.src;
@@ -2407,7 +2380,7 @@ export default function App() {
     if (files.length === 0 || importing) return;
     const job = patchJob(patchMode, patchFrom, patchTo, insertWhere, insertBefore, totalMeasures);
     if (!job.ok) {
-      setToast(tr(job.reason));
+      showToast(tr(job.reason));
       return;
     }
     patchRef.current = job.job;
@@ -2423,7 +2396,7 @@ export default function App() {
     if (importing) return;
     const job = patchJob(patchMode, patchFrom, patchTo, insertWhere, insertBefore, totalMeasures);
     if (!job.ok) {
-      setToast(tr(job.reason));
+      showToast(tr(job.reason));
       return;
     }
     patchRef.current = job.job;
@@ -2520,7 +2493,7 @@ export default function App() {
       }
       const file = e.dataTransfer?.files[0];
       if (file) {
-        setLibraryOpen(false);
+        closePanel('library');
         void onImportRef.current(file);
       }
     };
@@ -2554,7 +2527,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <button className="icon" onClick={() => setLibraryOpen(true)} aria-label={tr("開啟譜庫")} title={tr("譜庫")}>
+        <button className="icon" onClick={() => openPanel('library')} aria-label={tr("開啟譜庫")} title={tr("譜庫")}>
           <MenuIcon />
         </button>
         <div className="brand">
@@ -2608,9 +2581,9 @@ export default function App() {
           </span>
           <div className="chip-group" role="group" aria-label={tr("節拍器")}>
             <button
-              className={metroOpen || metroSolo ? 'on' : ''}
-              aria-pressed={metroOpen || metroSolo}
-              onClick={() => setMetroOpen(true)}
+              className={panel.metronome || metroSolo ? 'on' : ''}
+              aria-pressed={panel.metronome || metroSolo}
+              onClick={() => openPanel('metronome')}
               title={tr("打開單獨的節拍器")}
             >
               {tr("節拍器")}
@@ -2628,8 +2601,7 @@ export default function App() {
             className="chip"
             onClick={() => {
               // The tempo / key chip leads straight to the practice settings.
-              pickSettingsTab('practice');
-              setSettingsOpen(true);
+              openSettings('practice');
             }}
             title={tr("調整速度、調性、各聲部音量")}
           >
@@ -2650,7 +2622,7 @@ export default function App() {
           {warnCount > 0 && (
             <button
               className="icon notes-btn"
-              onClick={() => setNotesOpen(true)}
+              onClick={() => openPanel('notes')}
               aria-label={tr("{warnCount} 個提醒", { warnCount: warnCount })}
               title={tr("這份譜有 {warnCount} 個提醒", { warnCount: warnCount })}
             >
@@ -2691,7 +2663,7 @@ export default function App() {
             className="icon desk-only"
             onClick={() => {
               setExportOther(null);
-              setExportOpen(true);
+              openPanel('export');
             }}
             aria-label={tr("下載與匯出")}
             title={tr("下載與匯出")}
@@ -2704,13 +2676,13 @@ export default function App() {
             onShare={(at) => setShareMenu(at)}
             onDownload={() => {
               setExportOther(null);
-              setExportOpen(true);
+              openPanel('export');
             }}
             onTheme={() => setTheme(effectiveTheme(theme) === 'dark' ? 'light' : 'dark')}
             onLang={() => setLang(lang === 'zh' ? 'en' : 'zh')}
             lang={lang}
           />
-          <button className="icon nav-settings" onClick={() => setSettingsOpen(true)} aria-label={tr("設定")} title={tr("設定")}>
+          <button className="icon nav-settings" onClick={() => openPanel('settings')} aria-label={tr("設定")} title={tr("設定")}>
             <GearIcon />
           </button>
         </div>
@@ -2840,7 +2812,7 @@ export default function App() {
                   onPatch={openPatch}
                   onEdit={startEditing}
                   onDelete={cutMeasures}
-                  onMetronome={() => setMetroOpen(true)}
+                  onMetronome={() => openPanel('metronome')}
                 />
               </div>
             )}
@@ -2872,7 +2844,7 @@ export default function App() {
                 onFixedDo={(on) => setSolfege(on ? 'fixed' : 'movable')}
                 voiceName={curSel && score.voices.length > 1 ? score.voices[curSel.voice]?.name : undefined}
                 keyHere={selDrums ? undefined : keyHere}
-                onInfo={() => setInfoOpen(true)}
+                onInfo={() => openPanel('info')}
                 onDone={() => setEditing(false)}
               />
             )}
@@ -2917,7 +2889,7 @@ export default function App() {
               ref={scoreRef}
               className={editing ? 'editing-meta' : undefined}
               onClick={(e) => {
-                if (editing && (e.target as Element).closest('.abcjs-meta-top')) setInfoOpen(true);
+                if (editing && (e.target as Element).closest('.abcjs-meta-top')) openPanel('info');
               }}
             />
             {pickedLive.length > 0 && selEls.length > 0 && scoreWrapRef.current && (
@@ -3044,7 +3016,7 @@ export default function App() {
               return rows;
             });
             setVoiceMenu(null);
-            setToast(tr("已複製成「{name}」{p1}", { name: name, p1: editing ? '' : tr("，按「編輯」就能修改") }));
+            showToast(tr("已複製成「{name}」{p1}", { name: name, p1: editing ? '' : tr("，按「編輯」就能修改") }));
           }}
           canUp={voiceMenu.voice > 0}
           canDown={voiceMenu.voice < score.voices.length - 1}
@@ -3080,20 +3052,18 @@ export default function App() {
         />
       )}
 
-      <LibraryDrawer open={libraryOpen} onClose={() => setLibraryOpen(false)} lib={lib}
+      <LibraryDrawer lib={lib}
         setLib={setLib}
         onImport={(f) => void onImport(f)}
         importing={importing !== null}
         onExport={(doc) => {
-          setLibraryOpen(false);
+          closePanel('library');
           setExportOther(doc.id === lib.current.scoreId ? null : doc);
-          setExportOpen(true);
+          openPanel('export');
         }}
       />
 
       <MetronomeDialog
-        open={metroOpen}
-        onClose={() => setMetroOpen(false)}
         bpm={metroBpm}
         beats={metroBeats}
         running={metroSolo}
@@ -3111,12 +3081,10 @@ export default function App() {
       />
 
       <ExternalAi
-        open={externalOpen}
-        onClose={() => setExternalOpen(false)}
         onCreate={(text, message) => {
           keepModule(text);
           setLib((l) => actions.addScore(l, l.current.projectId, text));
-          setToast(tr(message));
+          showToast(tr(message));
         }}
       />
 
@@ -3141,7 +3109,7 @@ export default function App() {
         </div>
       )}
 
-      <Drawer side="right" open={settingsOpen} onClose={() => setSettingsOpen(false)} title={tr("設定")}>
+      <Drawer side="right" open={panel.settings} onClose={() => closePanel('settings')} title={tr("設定")}>
         <div className="settings-tabs" role="tablist" aria-label={tr("設定分類")}>
           {SETTINGS_TABS.map((t) => (
             <button
@@ -3316,24 +3284,20 @@ export default function App() {
         )}
 
         {settingsTab === 'more' && (
-          <SourceSettings src={src} setSrc={setSrc} warnings={warnings} onRecheck={recheckScore} onToast={setToast} />
+          <SourceSettings src={src} setSrc={setSrc} warnings={warnings} onRecheck={recheckScore} onToast={showToast} />
         )}
       </Drawer>
 
       <ExportDialog
         key={exportOther?.id ?? 'current'}
-        open={exportOpen}
-        onClose={() => setExportOpen(false)}
         src={exportOther?.src ?? src}
         selection={exportOther ? null : activeRange}
         tempo={exportOther ? undefined : bpm}
-        onMessage={setToast}
+        onMessage={showToast}
       />
 
       <ScoreInfoDialog
-        open={infoOpen}
         src={src}
-        onClose={closeInfo}
         onSave={(next) => {
           if (next === src) return;
           // Header lines sit above every note, so the selection moves by the change in length.
@@ -3471,7 +3435,7 @@ export default function App() {
                     const copy = shared.replace(/^#\s+.+$/m, `# ${title}`);
                     setLib((l) => actions.addScore(l, match.projectId, copy));
                     setShareChoice(null);
-                    setToast(tr("已另存為「{title}」，你原本的譜沒有動", { title }));
+                    showToast(tr("已另存為「{title}」，你原本的譜沒有動", { title }));
                   }}
                 >
                   {tr("另存一份新的")}
@@ -3491,7 +3455,7 @@ export default function App() {
                     const { src: shared, match } = shareChoice;
                     setLib((l) => actions.replaceScore(l, match.projectId, match.scoreId, shared));
                     setShareChoice(null);
-                    setToast(tr("已換成分享的版本"));
+                    showToast(tr("已換成分享的版本"));
                   }}
                 >
                   {tr("換成分享的版本（我原本的修改會不見）")}
@@ -3502,15 +3466,15 @@ export default function App() {
         </div>
       )}
 
-      <div className={`modal-root ${notesOpen ? 'open' : ''}`} inert={!notesOpen}>
-        <div className="modal-backdrop" onClick={() => setNotesOpen(false)} />
+      <div className={`modal-root ${panel.notes ? 'open' : ''}`} inert={!panel.notes}>
+        <div className="modal-backdrop" onClick={() => closePanel('notes')} />
         <div className="modal notes-dialog" role="dialog" aria-modal="true" aria-label={tr("提醒")}>
           <header className="modal-head">
             <div className="modal-title">
               <h2>{tr("提醒")}</h2>
               <span className="modal-sub">{title}</span>
             </div>
-            <button className="icon" onClick={() => setNotesOpen(false)} aria-label={tr("關閉")}>
+            <button className="icon" onClick={() => closePanel('notes')} aria-label={tr("關閉")}>
               ✕
             </button>
           </header>
@@ -3568,7 +3532,7 @@ export default function App() {
               <button
                 onClick={() => {
                   setSrc(dropHeaderNotes(src));
-                  setNotesOpen(false);
+                  closePanel('notes');
                 }}
               >
                 {tr("刪除這些提醒")}
@@ -3578,21 +3542,7 @@ export default function App() {
         </div>
       </div>
 
-      {toast && (
-        <div className={toastAction?.for === toast ? 'toast with-action' : 'toast'} role="status">
-          <span>{toast}</span>
-          {toastAction?.for === toast && (
-            <button
-              onClick={() => {
-                toastAction.run();
-                setToast('');
-              }}
-            >
-              {toastAction.label}
-            </button>
-          )}
-        </div>
-      )}
+      <Toast />
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { usePanel } from '../stores/ui';
 import { useEffect, useState } from 'react';
 import { t as tr } from '../i18n';
 
@@ -6,8 +7,6 @@ const MIN_BPM = 30;
 const MAX_BPM = 300;
 
 export function MetronomeDialog(props: {
-  open: boolean;
-  onClose: () => void;
   bpm: number;
   beats: number;
   running: boolean;
@@ -22,7 +21,7 @@ export function MetronomeDialog(props: {
   onUseScore: () => void;
 }) {
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
-  const { open, onClose } = props;
+  const [open, onClose] = usePanel('metronome');
 
   useEffect(() => {
     if (!open) return;

@@ -1,3 +1,4 @@
+import { usePanel } from '../stores/ui';
 import { useEffect, useState } from 'react';
 import { Drawer } from './Drawer';
 import { actions, scoreTitle, type Library } from '../legato/library';
@@ -10,8 +11,6 @@ import { t as tr } from '../i18n';
 const CONTACT_NAME = 'Taiming';
 const CONTACT_EMAIL = 'eefozeo@gmail.com';
 export function LibraryDrawer(props: {
-  open: boolean;
-  onClose: () => void;
   lib: Library;
   setLib: (fn: (lib: Library) => Library) => void;
   /** Import a text score, PDF, or image into the current project. */
@@ -20,20 +19,21 @@ export function LibraryDrawer(props: {
   onExport: (doc: { id: string; src: string }) => void;
   importing: boolean;
 }) {
+  const [isOpen, close] = usePanel('library');
   const [importOpen, setImportOpen] = useState(false);
   const { lib, setLib } = props;
   // A file dropped anywhere is imported by the page itself, which closes the
   // library; the import window goes with it.
   useEffect(() => {
-    if (!props.open) setImportOpen(false);
-  }, [props.open]);
+    if (!isOpen) setImportOpen(false);
+  }, [isOpen]);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
 
   const open = (projectId: string, scoreId: string) => {
     setLib((l) => actions.open(l, projectId, scoreId));
-    props.onClose();
+    close();
   };
 
   // Two-step delete: first click arms, second click deletes.
@@ -57,7 +57,7 @@ export function LibraryDrawer(props: {
     );
 
   return (
-    <Drawer side="left" open={props.open} onClose={props.onClose} title={tr("譜庫")}>
+    <Drawer side="left" open={isOpen} onClose={close} title={tr("譜庫")}>
       <div className="import-row">
         <button
           className="import"
@@ -83,7 +83,7 @@ export function LibraryDrawer(props: {
         onFile={(file) => {
           setImportOpen(false);
           props.onImport(file);
-          props.onClose();
+          close();
         }}
       />
       <p className="drawer-note privacy-note">
@@ -159,7 +159,7 @@ export function LibraryDrawer(props: {
             className="link add"
             onClick={() => {
               setLib((l) => actions.addScore(l, p.id));
-              props.onClose();
+              close();
             }}
           >
             {tr("＋ 新的譜")}

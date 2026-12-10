@@ -1,3 +1,4 @@
+import { usePanel } from '../stores/ui';
 import { useEffect, useState } from 'react';
 import { headerFileName } from '../legato/download';
 import { setHeaderField } from '../legato/format';
@@ -23,14 +24,13 @@ function headerValue(src: string, key: Key): string {
 }
 
 interface Props {
-  open: boolean;
   src: string;
-  onClose: () => void;
   onSave: (src: string) => void;
 }
 
 /** Edit the title, credits and file name, all kept in the score's header lines. */
-export function ScoreInfoDialog({ open, src, onClose, onSave }: Props) {
+export function ScoreInfoDialog({ src, onSave }: Props) {
+  const [open, onClose] = usePanel('info');
   const [values, setValues] = useState<Record<Key, string>>(() => read(src));
 
   useEffect(() => {

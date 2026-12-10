@@ -1,3 +1,4 @@
+import { usePanel } from '../stores/ui';
 import { useEffect, useMemo, useState } from 'react';
 import { fileTitle, safeName, saveFile } from '../legato/download';
 import { exportInfo, toMidi, toMusicXml, toStandardAbc } from '../legato/export';
@@ -41,8 +42,6 @@ function initialFormat(): Format {
 }
 
 export function ExportDialog(props: {
-  open: boolean;
-  onClose: () => void;
   src: string;
   /** The practice selection on the score, offered as the MIDI range. */
   selection: { from: number; to: number } | null;
@@ -50,7 +49,8 @@ export function ExportDialog(props: {
   tempo?: number;
   onMessage: (text: string) => void;
 }) {
-  const { open, onClose, src, selection, onMessage } = props;
+  const { src, selection, onMessage } = props;
+  const [open, onClose] = usePanel('export');
   const { voices, measures: totalMeasures, tempo: scoreTempo } = useMemo(() => exportInfo(src), [src]);
   const baseTempo = props.tempo ?? scoreTempo;
   const [others, setOthers] = useState<'none' | 'soft'>('soft');
