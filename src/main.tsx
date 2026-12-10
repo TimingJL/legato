@@ -5,9 +5,11 @@ import './index.css'
 import App from './App.tsx'
 import { installTooltips } from './legato/tooltip'
 import { connectLibraryStorage } from './stores/library'
+import { connectEditorToLibrary } from './stores/editor'
 
 installTooltips()
 connectLibraryStorage()
+connectEditorToLibrary()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

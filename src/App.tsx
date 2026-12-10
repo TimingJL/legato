@@ -126,13 +126,28 @@ import {
   clefLabel,
   patchWhere,
 } from './app/patch';
-import { useHistory } from './app/history';
 import { useMediaQuery, useStoredChoice } from './app/hooks';
 import { LayoutSettings } from './components/settings/LayoutSettings';
 import { PracticeSettings } from './components/settings/PracticeSettings';
 import { SourceSettings } from './components/settings/SourceSettings';
 import { Toast } from './components/Toast';
-import { setSrc, updateLibrary, useLibrary } from './stores/library';
+import { getSrc, setSrc, updateLibrary, useLibrary } from './stores/library';
+import {
+  applyEdit,
+  recordUndo,
+  redo,
+  setCaret,
+  setEditing,
+  setExtendNext,
+  setInputDur,
+  setPending,
+  setPicked,
+  setRange,
+  setSel,
+  undo,
+  useEditor,
+} from './stores/editor';
+import { useShallow } from 'zustand/react/shallow';
 import { closePanel, openPanel, openSettings, pickSettingsTab, toast as showToast, useUi } from './stores/ui';
 
 
@@ -208,13 +223,9 @@ export default function App() {
   const [pausedAt, setPausedAt] = useState<number | null>(null);
   // Practice range in measure numbers (inclusive), and whether to loop it.
   // Practice selection in measure numbers (inclusive), like a text selection.
-  const [range, setRange] = useState<{ from: number; to: number } | null>(null);
   // Notes inside a Shift-drag box, so they can move up or down an octave together.
-  const [picked, setPicked] = useState<E.Sel[]>([]);
   // Playback start point (the "caret"), set by clicking a note.
-  const [caret, setCaret] = useState<{ whole: number; measure: number; startChar: number } | null>(null);
   // Touch screens have no Shift key: the next tap extends the selection instead.
-  const [extendNext, setExtendNext] = useState(false);
   const [zoom, setZoom] = useState(initialZoom);
   const [loopRange, setLoopRange] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -233,18 +244,27 @@ export default function App() {
   // A correction batch that still needs a recognition route for its photos.
   const [routePatch, setRoutePatch] = useState<File[] | null>(null);
   // Editing on the staff: on/off, the selected note, and the length new notes get.
-  const [editing, setEditing] = useState(false);
   // Phones: 100% fills the screen width (half of a phone is too small to tap notes).
   const narrow = useMediaQuery('(max-width: 700px)');
-  const [sel, setSel] = useState<E.Sel | null>(null);
   // A note added with "+" that has no pitch yet (a rest drawn dashed until a digit fills it).
-  const [pending, setPending] = useState<E.Sel | null>(null);
   // Voice waiting for a second click to confirm deletion (settings drawer).
   const [confirmVoice, setConfirmVoice] = useState<number | null>(null);
   // Menu opened by clicking a voice name on the score.
   const [voiceMenu, setVoiceMenu] = useState<{ voice: number; left: number; top: number } | null>(null);
-  const [inputDur, setInputDur] = useState(1 / 4);
-  const { actions: history, canUndo, canRedo } = useHistory<{ src: string; sel: E.Sel | null }>();
+  const { sel, pending, picked, caret, range, extendNext, editing, inputDur, canUndo, canRedo } = useEditor(
+    useShallow((e) => ({
+      sel: e.sel,
+      pending: e.pending,
+      picked: e.picked,
+      caret: e.caret,
+      range: e.range,
+      extendNext: e.extendNext,
+      editing: e.editing,
+      inputDur: e.inputDur,
+      canUndo: e.canUndo,
+      canRedo: e.canRedo,
+    })),
+  );
 
   const scoreRef = useRef<HTMLDivElement>(null);
   const scoreWrapRef = useRef<HTMLDivElement>(null);
@@ -293,8 +313,6 @@ export default function App() {
   });
 
   const src = currentScore(lib).src;
-  const srcRef = useRef(src);
-  srcRef.current = src;
   const patchRef = useRef<PatchJob | null>(null);
   const patchInputRef = useRef<HTMLInputElement>(null);
   // Digit keys: fixed notes (1 = C … 7 = B) or degrees of the key (簡譜 movable do).
@@ -753,11 +771,7 @@ export default function App() {
     stop();
     setBpmOverride(null);
     setPractice([]);
-    setRange(null);
-    setCaret(null);
-    setSel(null);
     setVoiceMenu(null);
-    history.clear();
     const view = loadPartView(scoreId);
     const known = view && 'id' in view && (partStoreRef.current[scoreId] ?? []).some((p) => p.id === view.id);
     if (known && view && 'id' in view) {
@@ -770,7 +784,7 @@ export default function App() {
       setPartId(null);
       setCustomVoices(null);
     }
-  }, [scoreId, stop, history]);
+  }, [scoreId, stop]);
 
   // A different part is a different page: stop, and drop a caret that pointed into the old drawing.
   const partSig = partVoices == null ? '*' : partVoices.join(',');
@@ -1106,7 +1120,7 @@ export default function App() {
       return;
     }
     if (playing) halt();
-    history.record({ src, sel });
+    recordUndo();
     setSrc(result.src);
     setSel(null);
     setCaret(null);
@@ -1380,34 +1394,13 @@ export default function App() {
   };
 
   /** Apply an edit: record undo, update the text, select, and sound the note. */
+  /** Apply an edit (undoable), and sound the note it selects if asked. */
   const apply = (edit: E.Edit | null, sound: boolean | E.Sel = false, keepPending = false) => {
-    if (!keepPending) setPending(null);
-    if (!edit || edit.src === src) {
-      if (edit) setSel(edit.sel);
-      return;
-    }
-    history.record({ src, sel });
-    setSrc(edit.src);
-    setSel(edit.sel);
+    if (!applyEdit(edit, keepPending) || !edit) return;
     if (sound) {
       const parsedNext = parseLegato(edit.src);
       preview(sound === true ? edit.sel : sound, { src: edit.src, parsed: parsedNext, ctx: E.contextOf(parsedNext) });
     }
-  };
-
-  const undo = () => {
-    const prev = history.undo({ src, sel });
-    if (!prev) return;
-    setSrc(prev.src);
-    setSel(prev.sel);
-    setPicked([]);
-  };
-  const redo = () => {
-    const next = history.redo({ src, sel });
-    if (!next) return;
-    setSrc(next.src);
-    setSel(next.sel);
-    setPicked([]);
   };
 
   // The selection can go stale when the text is edited directly.
@@ -2195,9 +2188,7 @@ export default function App() {
     });
   };
 
-  const rememberScore = () => {
-    history.record({ src: srcRef.current, sel });
-  };
+  const rememberScore = recordUndo;
 
   const finishPatch = (text: string) => {
     const patch = patchRef.current;
@@ -2206,8 +2197,8 @@ export default function App() {
     keepModule(text);
     const result =
       patch.mode === 'insert'
-        ? insertScore(srcRef.current, text, patch.at)
-        : spliceScore(srcRef.current, text, patch.from, patch.to);
+        ? insertScore(getSrc(), text, patch.at)
+        : spliceScore(getSrc(), text, patch.from, patch.to);
     if (result.ok) {
       rememberScore();
       setSrc(result.src);
@@ -2216,7 +2207,7 @@ export default function App() {
       return true;
     }
     if (result.mappable) {
-      const base = scoreVoices(srcRef.current);
+      const base = scoreVoices(getSrc());
       const incoming = scoreVoices(text);
       setVoiceMap({
         text,
@@ -2247,8 +2238,8 @@ export default function App() {
     }
     const result =
       voiceMap.job.mode === 'insert'
-        ? insertScore(srcRef.current, voiceMap.text, voiceMap.job.at, voiceMap.mapping)
-        : spliceScore(srcRef.current, voiceMap.text, voiceMap.job.from, voiceMap.job.to, voiceMap.mapping);
+        ? insertScore(getSrc(), voiceMap.text, voiceMap.job.at, voiceMap.mapping)
+        : spliceScore(getSrc(), voiceMap.text, voiceMap.job.from, voiceMap.job.to, voiceMap.mapping);
     if (!result.ok) {
       keepImported(voiceMap, result.reason);
       return;
