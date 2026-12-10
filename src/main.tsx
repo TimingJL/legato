@@ -6,10 +6,12 @@ import App from './App.tsx'
 import { installTooltips } from './legato/tooltip'
 import { connectLibraryStorage } from './stores/library'
 import { connectEditorToLibrary } from './stores/editor'
+import { connectSystemTheme } from './stores/ui'
 
 installTooltips()
 connectLibraryStorage()
 connectEditorToLibrary()
+connectSystemTheme()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

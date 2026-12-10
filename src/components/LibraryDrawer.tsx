@@ -1,4 +1,4 @@
-import { usePanel } from '../stores/ui';
+import { openExport, usePanel } from '../stores/ui';
 import { useEffect, useState } from 'react';
 import { Drawer } from './Drawer';
 import { actions, scoreTitle } from '../legato/library';
@@ -14,11 +14,14 @@ const CONTACT_EMAIL = 'eefozeo@gmail.com';
 export function LibraryDrawer(props: {
   /** Import a text score, PDF, or image into the current project. */
   onImport: (file: File) => void;
-  /** Open the download / export dialog for a score. */
-  onExport: (doc: { id: string; src: string }) => void;
   importing: boolean;
 }) {
   const [isOpen, close] = usePanel('library');
+  /** Export a score: the open one exports with its practice range and tempo. */
+  const exportScore = (doc: { id: string; src: string }) => {
+    close();
+    openExport(doc.id === useLibrary.getState().lib.current.scoreId ? null : doc);
+  };
   const [importOpen, setImportOpen] = useState(false);
   const lib = useLibrary((s) => s.lib);
   const setLib = updateLibrary;
@@ -145,7 +148,7 @@ export function LibraryDrawer(props: {
                   </button>
                   <button
                     className="ghost small"
-                    onClick={() => props.onExport({ id: s.id, src: s.src })}
+                    onClick={() => exportScore({ id: s.id, src: s.src })}
                     title={tr("下載或匯出這份譜")}
                   >
                     ⬇

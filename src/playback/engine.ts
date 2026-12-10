@@ -13,6 +13,7 @@ import {
   setPlace,
   setPlaying,
   setFollow,
+  setClickOn,
   usePlayback,
   type Place,
 } from '../stores/playback';
@@ -271,4 +272,25 @@ export function trackPlace(): () => void {
   };
   frame = requestAnimationFrame(tick);
   return () => cancelAnimationFrame(frame);
+}
+
+/** The play button: pause while playing, else play (resuming where it paused). */
+export function playOrPause(): void {
+  const { playing, pausedAt } = usePlayback.getState();
+  if (playing) pause();
+  else void play(pausedAt ?? undefined);
+}
+
+/** The "find" button: stop following, or bring the lit notes into view (and follow while playing). */
+export function findPlaying(): void {
+  const { follow, playing } = usePlayback.getState();
+  if (follow && playing) return setFollow(false);
+  ctx?.scrollToLit(false);
+  if (playing) setFollow(true);
+}
+
+/** The clicks switch: remembered, and applied at once if playing. */
+export function setClicks(on: boolean): void {
+  setClickOn(on);
+  clicksWhilePlaying(on);
 }

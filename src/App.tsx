@@ -5,41 +5,17 @@ import { VoiceMenu } from './components/VoiceMenu';
 import { ExternalAi } from './components/ExternalAi';
 import { ExportDialog } from './components/ExportDialog';
 import { DRUMS, drumByKey, drumByStep, drumStep, isDrums } from './legato/drums';
-import {
-  DownloadIcon,
-  ShareIcon,
-  FocusIcon,
-  GearIcon,
-  MenuIcon,
-  MoonIcon,
-  PauseIcon,
-  PlayIcon,
-  SpinnerIcon,
-  StopIcon,
-  SunIcon,
-  SlidersIcon,
-} from './components/Icons';
 import { findInstrument, instrumentGroups } from './legato/instruments';
 import { type VoiceMix } from './legato/player';
 import {
-  copyShareUrl,
   hasSharedScore,
-  LONG_LINK,
-  saveExpiry,
-  savedExpiry,
   scoreFromLocation,
   scoreFromShortLink,
   sharedScoreId,
-  shareUrl,
-  type SharedLink,
 } from './legato/share';
-import { formatExpiry, type ShareExpiry } from './legato/shareExpiry';
-import { ShareMenu } from './components/ShareMenu';
-import { QrDialog } from './components/QrDialog';
 import { notePlace } from './legato/notePlace';
 import { checkScore } from './legato/validate';
 import { recheck } from './legato/recheck';
-import { MoreMenu } from './components/MoreMenu';
 import { ScoreToolsMenu } from './components/ScoreToolsMenu';
 import './components/SettingsTabs.css';
 import { keyName, parseKey, transposeTo } from './legato/keys';
@@ -50,7 +26,6 @@ import {
   currentScore,
   scoreTitle,
 } from './legato/library';
-import { fileTitle } from './legato/download';
 import { Drawer } from './components/Drawer';
 import { ModuleRail } from './components/ModuleRail';
 import {
@@ -79,7 +54,6 @@ import {
   type PartScore,
 } from './legato/parts';
 import { centerLyrics, closestLyric, drawOverlay } from './legato/overlay';
-import { applyTheme, effectiveTheme, loadTheme, systemPrefersDark, type ThemeChoice } from './legato/theme';
 import { LibraryDrawer } from './components/LibraryDrawer';
 import { NotePopover } from './components/NotePopover';
 import { EditToolbar, DURATIONS } from './components/EditToolbar';
@@ -88,7 +62,7 @@ import { ScoreInfoDialog } from './components/ScoreInfoDialog';
 import { fixWrappedFields } from './legato/abcFix';
 import * as E from './legato/edit';
 import './App.css';
-import { lang, setLang, t as tr } from './i18n';
+import { t as tr } from './i18n';
 import {
   MIN_BPM,
   MAX_BPM,
@@ -130,6 +104,8 @@ import { LayoutSettings } from './components/settings/LayoutSettings';
 import { PracticeSettings } from './components/settings/PracticeSettings';
 import { SourceSettings } from './components/settings/SourceSettings';
 import { Toast } from './components/Toast';
+import { TopBar } from './components/TopBar';
+import { SharePanels } from './components/SharePanels';
 import { getSrc, setSrc, updateLibrary, useLibrary } from './stores/library';
 import {
   applyEdit,
@@ -149,7 +125,6 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 import {
   setBpmOverride,
-  setClickOn,
   setEvenDynamics as saveEvenDynamics,
   setFollow,
   setHear,
@@ -163,7 +138,6 @@ import {
 } from './stores/playback';
 import {
   clearHighlight,
-  clicksWhilePlaying,
   halt,
   isPlaying,
   litElements,
@@ -179,7 +153,7 @@ import {
   trackPlace,
   updatePlayContext,
 } from './playback/engine';
-import { closePanel, openPanel, openSettings, pickSettingsTab, toast as showToast, useUi } from './stores/ui';
+import { closePanel, openPanel, pickSettingsTab, setTheme, toast as showToast, useUi } from './stores/ui';
 
 
 const EMPTY_PARTS: PartScore[] = [];
@@ -188,7 +162,7 @@ const EMPTY_PARTS: PartScore[] = [];
 export default function App() {
   const lib = useLibrary((s) => s.lib);
   // A library score other than the open one, when exporting from the library.
-  const [exportOther, setExportOther] = useState<{ id: string; src: string } | null>(null);
+  const exportOther = useUi((u) => u.exportDoc);
   const [concert, setConcert] = useState(false);
   const [barNumbers, setBarNumbers] = useState<BarNumbers>(initialBars);
   const [layout, setLayout] = useState<Layout>(initialLayout);
@@ -205,18 +179,14 @@ export default function App() {
   };
   // With the "fit the screen" layout: how wide to draw a line (SVG units at 100%).
   const [fitWidth, setFitWidth] = useState(DEFAULT_STAFFWIDTH);
-  const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
-  // Re-render when the system theme flips while following it.
-  const [, setSystemDark] = useState(systemPrefersDark);
+  const theme = useUi((u) => u.theme);
   const {
     playing,
-    loading,
     pausedAt,
     follow,
     loopRange,
     bpmOverride,
     practice,
-    clickOn,
     hearClick,
     evenDynamics,
     metroSolo,
@@ -356,7 +326,6 @@ export default function App() {
   const origKey = useMemo(() => parseKey(score.key), [score.key]);
   const currentKeyName = origKey ? keyName(origKey.pc + score.transpose, origKey.minor) : score.key;
 
-  useEffect(() => applyTheme(theme), [theme]);
   useEffect(() => {
     try {
       localStorage.setItem(ZOOM_KEY, String(zoom));
@@ -364,13 +333,6 @@ export default function App() {
       /* storage unavailable */
     }
   }, [zoom]);
-  useEffect(() => {
-    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
-    if (!mq) return;
-    const onChange = () => setSystemDark(mq.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
   useEffect(() => {
     try {
       localStorage.setItem(BARS_KEY, barNumbers);
@@ -1819,10 +1781,6 @@ export default function App() {
     return trackPlace();
   }, [playing, metroSolo]);
 
-  const setClicks = (next: boolean) => {
-    setClickOn(next);
-    clicksWhilePlaying(next);
-  };
   const toggleSolo = toggleSoloMetronome;
 
   useEffect(() => () => stop(), []);
@@ -1912,66 +1870,6 @@ export default function App() {
 
   const pickTransposition = (i: number, id: string) =>
     setSrc((s) => setVoiceAttr(s, i, 'in', id === 'C' ? null : id));
-
-  // Sharing: a short link that stays open for the chosen time. One at a time:
-  // pressing again while a link is being made does nothing.
-  const [sharing, setSharing] = useState(false);
-  const sharingRef = useRef(false);
-  const [shareExpiry, setShareExpiryState] = useState<ShareExpiry>(savedExpiry);
-  const setShareExpiry = (x: ShareExpiry) => {
-    setShareExpiryState(x);
-    saveExpiry(x);
-  };
-  const [shareMenu, setShareMenu] = useState<{ left: number; top: number } | null>(null);
-  // The last link made, shown in the share menu while it's for this score and lifetime.
-  const [lastLink, setLastLink] = useState<(SharedLink & { src: string; expiry: ShareExpiry }) | null>(null);
-
-  const once = async (job: () => Promise<void>) => {
-    if (sharingRef.current) return;
-    sharingRef.current = true;
-    setSharing(true);
-    try {
-      await job();
-    } finally {
-      sharingRef.current = false;
-      setSharing(false);
-    }
-  };
-
-  const closesNote = (link: SharedLink) =>
-    link.expiresAt !== null
-      ? tr("，{p0} 前有效", { p0: formatExpiry(link.expiresAt) })
-      : link.url.length > LONG_LINK
-        ? tr("，但短網址服務現在用不了，這條連結很長（{toLocaleString} 字），用 LINE 傳可能會被截斷。建議改用下載的「Legato 檔」傳檔案。", { toLocaleString: link.url.length.toLocaleString() })
-        : tr("（短網址服務現在用不了，這是把譜放在連結裡的版本，不會過期）");
-
-  const copyShare = (from = src, expiry = shareExpiry) =>
-    once(async () => {
-      try {
-        const link = await copyShareUrl(from, expiry);
-        setLastLink({ ...link, src: from, expiry });
-        showToast(tr("分享連結已複製{p0}", { p0: closesNote(link) }));
-      } catch {
-        const link = await shareUrl(from, expiry);
-        setLastLink({ ...link, src: from, expiry });
-        window.history.replaceState(null, '', link.url);
-        showToast(tr("連結已放到網址列，請手動複製{p0}", { p0: closesNote(link) }));
-      }
-    });
-
-  // The link as a QR code, for a room to scan.
-  const [qrLink, setQrLink] = useState<SharedLink | null>(null);
-  const showQr = (expiry = shareExpiry) =>
-    once(async () => {
-      try {
-        const link = await shareUrl(src, expiry);
-        setLastLink({ ...link, src, expiry });
-        setShareMenu(null);
-        setQrLink(link);
-      } catch {
-        showToast(tr("產生連結失敗，請稍後再試"));
-      }
-    });
 
   const hasTransposing = score.voices.some((v) => v.transposition !== 'C');
 
@@ -2308,171 +2206,9 @@ export default function App() {
       </ul>
     ) : null;
 
-  const playLabel = loading ? tr("載入音色中") : playing ? tr("暫停") : pausedAt !== null ? tr("繼續播放") : tr("開始播放");
-
   return (
     <div className="app">
-      <header className="topbar">
-        <button className="icon" onClick={() => openPanel('library')} aria-label={tr("開啟譜庫")} title={tr("譜庫")}>
-          <MenuIcon />
-        </button>
-        <div className="brand">
-          <span className="name">Legato</span>
-        </div>
-        <div className="controls">
-          <div className="transport-slot">
-            <button
-              className="primary icon play"
-              onClick={() => (playing ? pause() : void play(pausedAt ?? undefined))}
-              disabled={loading || !tune}
-              aria-label={playLabel}
-              title={`${playLabel}${loading ? '' : tr("（空白鍵）")}`}
-            >
-              {loading ? <SpinnerIcon /> : playing ? <PauseIcon /> : <PlayIcon />}
-            </button>
-            <button
-              className="icon"
-              onClick={stop}
-              disabled={!(playing || pausedAt !== null)}
-              aria-label={tr("停止")}
-              title={tr("停止（回到開頭）")}
-            >
-              <StopIcon />
-            </button>
-            <button
-              className={follow && playing ? 'icon follow on' : 'icon follow'}
-              aria-pressed={follow && playing}
-              disabled={!(playing || pausedAt !== null)}
-              onClick={() => {
-                if (follow && playing) return setFollow(false);
-                scrollToPlaying(false);
-                if (playing) setFollow(true);
-              }}
-              aria-label={tr("找到播放位置")}
-              title={
-                follow && playing
-                  ? tr("跟著播放位置捲動中（再按一下停止跟隨）")
-                  : playing
-                    ? tr("找到播放位置，並自動跟著捲動")
-                    : tr("找到暫停的位置")
-              }
-            >
-              <FocusIcon />
-            </button>
-          </div>
-          <span className="place" role="status">
-            {(playing || metroSolo) && place
-              ? tr("第 {measure} 小節 · 第 {beat} 拍", { measure: place.measure, beat: place.beat })
-              : ''}
-          </span>
-          <div className="chip-group" role="group" aria-label={tr("節拍器")}>
-            <button
-              className={panel.metronome || metroSolo ? 'on' : ''}
-              aria-pressed={panel.metronome || metroSolo}
-              onClick={() => openPanel('metronome')}
-              title={tr("打開單獨的節拍器")}
-            >
-              {tr("節拍器")}
-            </button>
-            <button
-              className={clickOn ? 'on' : ''}
-              aria-pressed={clickOn}
-              onClick={() => setClicks(!clickOn)}
-              title={clickOn ? tr("播放時一起打拍（再按一下關閉）") : tr("播放時一起打拍")}
-            >
-              {tr("播放打拍")}
-            </button>
-          </div>
-          <button
-            className="chip"
-            onClick={() => {
-              // The tempo / key chip leads straight to the practice settings.
-              openSettings('practice');
-            }}
-            title={tr("調整速度、調性、各聲部音量")}
-          >
-            <SlidersIcon />
-            <span>{tr("練習設定")}</span>
-            {activeRange && (
-              <>
-                <span className="sep">·</span>
-                <span>
-                  {activeRange.from === activeRange.to
-                    ? tr("第 {from} 小節", { from: activeRange.from })
-                    : tr("第 {from}–{to} 小節", { from: activeRange.from, to: activeRange.to })}
-                  {loopRange ? ' 🔁' : ''}
-                </span>
-              </>
-            )}
-          </button>
-          {warnCount > 0 && (
-            <button
-              className="icon notes-btn"
-              onClick={() => openPanel('notes')}
-              aria-label={tr("{warnCount} 個提醒", { warnCount: warnCount })}
-              title={tr("這份譜有 {warnCount} 個提醒", { warnCount: warnCount })}
-            >
-              ⚠<span className="badge">{warnCount}</span>
-            </button>
-          )}
-          <button
-            className="icon desk-only"
-            onClick={() => setTheme(effectiveTheme(theme) === 'dark' ? 'light' : 'dark')}
-            aria-label={effectiveTheme(theme) === 'dark' ? tr("切換成淺色模式") : tr("切換成深色模式")}
-            title={effectiveTheme(theme) === 'dark' ? tr("切換成淺色模式") : tr("切換成深色模式")}
-          >
-            {effectiveTheme(theme) === 'dark' ? <SunIcon /> : <MoonIcon />}
-          </button>
-          <button
-            className="icon lang-toggle desk-only"
-            onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
-            aria-label={lang === 'zh' ? 'English' : '中文'}
-            title={lang === 'zh' ? 'English' : '中文'}
-          >
-            {lang === 'zh' ? 'EN' : '中'}
-          </button>
-          <button
-            className="icon desk-only"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setShareMenu((m) => (m ? null : { left: r.right, top: r.bottom + 6 }));
-            }}
-            aria-expanded={!!shareMenu}
-            disabled={sharing}
-            aria-busy={sharing}
-            aria-label={tr("分享")}
-            title={tr("分享這份譜")}
-          >
-            <ShareIcon />
-          </button>
-          <button
-            className="icon desk-only"
-            onClick={() => {
-              setExportOther(null);
-              openPanel('export');
-            }}
-            aria-label={tr("下載與匯出")}
-            title={tr("下載與匯出")}
-          >
-            <DownloadIcon />
-          </button>
-          {/* Phones: share, download and the theme fold into one menu. */}
-          <MoreMenu
-            dark={effectiveTheme(theme) === 'dark'}
-            onShare={(at) => setShareMenu(at)}
-            onDownload={() => {
-              setExportOther(null);
-              openPanel('export');
-            }}
-            onTheme={() => setTheme(effectiveTheme(theme) === 'dark' ? 'light' : 'dark')}
-            onLang={() => setLang(lang === 'zh' ? 'en' : 'zh')}
-            lang={lang}
-          />
-          <button className="icon nav-settings" onClick={() => openPanel('settings')} aria-label={tr("設定")} title={tr("設定")}>
-            <GearIcon />
-          </button>
-        </div>
-      </header>
+      <TopBar ready={!!tune} activeRange={activeRange} warnCount={warnCount} />
 
       <main className="workspace">
         <div className="workspace-main">
@@ -2753,28 +2489,7 @@ export default function App() {
         )}
       </main>
 
-      {shareMenu && (
-        <ShareMenu
-          at={shareMenu}
-          expiry={shareExpiry}
-          onExpiry={setShareExpiry}
-          busy={sharing}
-          link={lastLink && lastLink.src === src && lastLink.expiry === shareExpiry ? lastLink : null}
-          closesNote={(l) => (l.expiresAt !== null ? tr("{p0} 前有效", { p0: formatExpiry(l.expiresAt) }) : tr("不會過期（短網址服務現在用不了）"))}
-          onCopy={() => void copyShare()}
-          onQr={() => void showQr()}
-          onClose={() => setShareMenu(null)}
-        />
-      )}
-      {qrLink && (
-        <QrDialog
-          url={qrLink.url}
-          title={score.title || 'Legato'}
-          note={qrLink.expiresAt !== null ? tr("{p0} 前有效", { p0: formatExpiry(qrLink.expiresAt) }) : tr("不會過期")}
-          fileName={fileTitle(src)}
-          onClose={() => setQrLink(null)}
-        />
-      )}
+      <SharePanels />
       {voiceMenu && score.voices[voiceMenu.voice] && (
         <VoiceMenu
           key={`${voiceMenu.voice}:${score.voices[voiceMenu.voice].name}`}
@@ -2841,11 +2556,6 @@ export default function App() {
       <LibraryDrawer
         onImport={(f) => void onImport(f)}
         importing={importing !== null}
-        onExport={(doc) => {
-          closePanel('library');
-          setExportOther(doc.id === lib.current.scoreId ? null : doc);
-          openPanel('export');
-        }}
       />
 
       <MetronomeDialog

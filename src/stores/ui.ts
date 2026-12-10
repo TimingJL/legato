@@ -4,6 +4,7 @@
 import { useCallback } from 'react';
 import { create } from 'zustand';
 import { initialSettingsTab, SETTINGS_TAB_KEY, type SettingsTab } from '../app/preferences';
+import { applyTheme, effectiveTheme, loadTheme, systemPrefersDark, type ThemeChoice } from '../legato/theme';
 
 export type Panel = 'library' | 'settings' | 'export' | 'metronome' | 'notes' | 'info' | 'externalAi';
 
@@ -20,8 +21,19 @@ export interface Toast {
   id: number;
 }
 
+/** A score other than the open one, chosen for export from the library. */
+export interface ExportDoc {
+  id: string;
+  src: string;
+}
+
 interface UiState {
   open: Record<Panel, boolean>;
+  theme: ThemeChoice;
+  /** The system's dark mode, followed while the theme is 'system'. */
+  systemDark: boolean;
+  /** What the export dialog exports: another score, or (null) the open one. */
+  exportDoc: ExportDoc | null;
   settingsTab: SettingsTab;
   toast: Toast | null;
   openPanel: (panel: Panel) => void;
@@ -55,6 +67,9 @@ function rememberTab(tab: SettingsTab) {
 
 export const useUi = create<UiState>()((set) => ({
   open: CLOSED,
+  theme: loadTheme(),
+  systemDark: typeof window !== 'undefined' && systemPrefersDark(),
+  exportDoc: null,
   settingsTab: initialSettingsTab(),
   toast: null,
   openPanel: (panel) => set((s) => ({ open: { ...s.open, [panel]: true } })),
@@ -88,4 +103,32 @@ export function usePanel(panel: Panel): [boolean, () => void] {
   const open = useUi((s) => s.open[panel]);
   const close = useCallback(() => closePanel(panel), [panel]);
   return [open, close];
+}
+
+export function setTheme(theme: ThemeChoice): void {
+  applyTheme(theme);
+  useUi.setState({ theme });
+}
+
+/** Light ↔ dark from what is showing now. */
+export function toggleTheme(): void {
+  setTheme(effectiveTheme(useUi.getState().theme) === 'dark' ? 'light' : 'dark');
+}
+
+/** The theme actually showing ('system' resolved). */
+export const useDark = () => useUi((s) => (s.theme === 'system' ? s.systemDark : s.theme === 'dark'));
+
+/** Open the export dialog for the open score, or for another one from the library. */
+export function openExport(doc: ExportDoc | null = null): void {
+  useUi.setState((s) => ({ exportDoc: doc, open: { ...s.open, export: true } }));
+}
+
+/** Follow the system's dark mode. Call once at start-up; returns a function that stops it. */
+export function connectSystemTheme(): () => void {
+  applyTheme(useUi.getState().theme);
+  const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+  if (!mq) return () => {};
+  const onChange = () => useUi.setState({ systemDark: mq.matches });
+  mq.addEventListener('change', onChange);
+  return () => mq.removeEventListener('change', onChange);
 }
