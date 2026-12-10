@@ -4,6 +4,8 @@
 
 打開就有五線譜：按播放，正在唱的音會一個一個亮起來；只聽自己的聲部、選一段反覆練、調慢速度、轉調都只要點一下。想改譜，直接在譜上點音符按數字就好。所有資料都存在自己的瀏覽器裡，不用註冊。
 
+**👉 直接打開：[legato.taiming.me](https://legato.taiming.me)**
+
 ![播放中：四個聲部正在唱的音一起亮起](docs/screenshots/playing.png)
 
 ## 功能
@@ -13,8 +15,9 @@
 播放時，正在唱的音和歌詞會亮起來，每個聲部各自標示：長音會一直亮到唱完，休息的聲部也看得到自己數到哪裡。
 
 - **選一段反覆練**：點一個音設起點，按住 Shift 再點另一個音，就會選取一段小節（藍色）。可以選「循環播放」或「播放一次」。手機上按「選取範圍」再點結束的音。
-- **只聽自己的聲部**：⚙ 設定 → 聲部，有「只聽這部」「靜音」「加強這部」和音量。沒在聽的聲部會變淡，眼睛跟著耳朵走。
+- **只聽自己的聲部**：上方「練習設定」→ 聲部，有「只聽這部」「靜音」「加強這部」和音量。沒在聽的聲部會變淡，眼睛跟著耳朵走。
 - **練習速度**、**轉調**（選調或按 ♭ ♯），不會改到原本的譜。
+- **節拍器**：可以跟著譜一起打拍（「播放打拍」），也可以單獨開一個節拍器練習。
 
 ![選取第 2–3 小節循環播放](docs/screenshots/range.png)
 
@@ -22,7 +25,7 @@
 
 ### 在譜上直接編輯
 
-按「✎ 編輯譜面」，點一個音就能改，用數字 1–7 代表 C D E F G A B，不需要學任何寫法。
+按譜右上方的「✎ 編輯」，點一個音就能改，用數字 1–7 代表 C D E F G A B，不需要學任何寫法。
 
 ![譜面編輯：選中的音，以及 Google 文件風格的工具列](docs/screenshots/edit.png)
 
@@ -68,13 +71,11 @@
 
 > 一般聊天 AI 讀多聲部的五線譜常常出錯（調號、小節數都可能讀錯），結果請一定對照原譜檢查。正式要用的譜，建議用 MuseScore、Audiveris、PlayScore 2 這類樂譜辨識軟體轉成 MusicXML 再匯入。
 
-![用自己的 AI 轉換照片](docs/screenshots/ai-convert.png)
-
 所有匯入的譜都會自動檢查每小節拍數和各聲部的小節數，有問題的地方會用 `//` 註解列在譜的最上面。
 
 ### 其他
 
-- **下載與匯出**：上方的 ⬇ 會開一個匯出視窗，先選格式：MusicXML（Sibelius、MuseScore、Finale、Dorico 都能開）、MIDI、Legato 檔（備份、轉傳）或 ABC。MusicXML 和 MIDI 可以只選某幾個聲部，MIDI 還能指定第幾到第幾小節（也能直接用譜上選取的範圍）。檔名可以改。匯出都是實際音高，轉調會套用進去。
+- **下載與匯出**：上方的 ⬇ 會開一個匯出視窗，先選格式：MP3 練習音檔（手機點開就能聽，可以傳 LINE）、PDF（A4 分好頁，可以印）、PNG／JPG 圖片、MusicXML（Sibelius、MuseScore、Finale、Dorico 都能開）、MIDI、Legato 檔（備份、轉傳）或 ABC。MusicXML 和 MIDI 可以只選某幾個聲部，MIDI 還能指定第幾到第幾小節（也能直接用譜上選取的範圍）。檔名可以改。匯出都是實際音高，轉調會套用進去。
 - **拖曳匯入**：把檔案拖進網頁任何地方放開就會匯入。
 - **分享**：上方的分享按鈕 → 選連結有效 1 小時、1 天或 1 週 →「🔗 複製連結」，對方在期限內打開，譜就會加進他的譜庫。也可以按「顯示 QR Code」讓大家用手機相機掃，或下載成圖片放進週報、群組。QR Code 在瀏覽器裡產生，連結不會送到其他網站。
 - **下載檔案**：⬇ 下載與匯出 → 選「Legato 檔」，或譜庫裡每份譜旁的 ⬇，存成 `.legato.txt`，可以離線保存、用 LINE 或 Email 轉傳；對方用「⬆ 匯入檔案」就能加進譜庫。
@@ -82,8 +83,12 @@
 - **深色模式**、**手機版**、縮放（右下角）、小節數顯示方式。
 
 <p>
-  <img src="docs/screenshots/download.png" alt="在設定裡下載檔案或複製分享連結" width="49%">
-  <img src="docs/screenshots/library.png" alt="譜庫：下載任一份譜、匯入收到的檔案" width="49%">
+  <img src="docs/screenshots/export.png" alt="下載與匯出：MP3、PDF、圖片、MusicXML、MIDI 等格式" width="49%">
+  <img src="docs/screenshots/share.png" alt="分享：有期限的連結與 QR Code" width="49%">
+</p>
+
+<p>
+  <img src="docs/screenshots/library.png" alt="譜庫：專案和譜都存在這個瀏覽器" width="66%">
 </p>
 
 <p>
@@ -93,7 +98,7 @@
 
 ## 進階：文字譜
 
-一般使用不需要看懂文字譜，在譜上點一點就能編輯。每份譜底下還是一段文字，收在 ⚙ 設定最底下的「原始文字」裡，平常是摺起來的。改那裡和改五線譜是同一份資料。
+一般使用不需要看懂文字譜，在譜上點一點就能編輯。每份譜底下還是一段文字，收在「練習設定」的「原始文字」分頁裡。改那裡和改五線譜是同一份資料。
 
 <details>
 <summary>文字譜的寫法</summary>
@@ -153,17 +158,35 @@ npm run build    # 輸出到 dist/
 | `src/legato/tokens.ts` | ABC 音符的切分（編輯和符槓共用） |
 | `src/legato/beam.ts` | 記譜規則：依拍子連符槓、休止符對齊拍子 |
 | `src/legato/player.ts` | 多聲部播放器（每個聲部一個 GainNode，可即時調整）；長音用 loop 延長 |
+| `src/legato/loop.ts` | 找取樣的循環點，讓長音可以比錄音（約 3 秒）更長 |
+| `src/legato/measures.ts`、`metronome.ts` | 每小節的起點位置；節拍器（跟譜共用時鐘，或單獨使用） |
+| `src/legato/overlay.ts` | 在譜上畫練習範圍（藍色區塊）和起點游標 |
+| `src/legato/export.ts` | 匯出 MusicXML、MIDI、標準 ABC |
+| `src/legato/audioExport.ts`、`mp3Worker.ts` | 匯出 MP3：在瀏覽器裡離線合成，再交給 Web Worker 編碼 |
+| `src/legato/parts.ts` | 分部譜（例如「只看 Bass」），跟譜分開存 |
+| `src/legato/notePlace.ts` | 把匯入留下的提醒對到譜上的小節和聲部，點了就跳過去 |
+| `src/legato/omr.ts` | 上傳 PDF／照片到辨識伺服器、排隊、取回結果；重新整理也能接著等 |
 | `src/legato/drums.ts` | 爵士鼓：譜上位置、音符頭、General MIDI 鼓聲、LinnDrum 取樣 |
 | `src/legato/instruments.ts`、`transpositions.ts`、`keys.ts` | 樂器、移調樂器、調性 |
 | `src/legato/validate.ts` | 檢查每小節拍數、各聲部小節數 |
 | `src/legato/musicxml.ts`、`abc.ts` | MusicXML → Legato、標準 ABC → Legato |
 | `src/legato/importer.ts`、`prompt.ts` | 匯入流程、給 AI 的轉譜提示詞與回覆解析 |
 | `src/legato/library.ts`、`share.ts` | 譜庫儲存、分享連結 |
-| `src/components/` | 工具列、聲部選單、抽屜、譜庫、外部 AI 轉換 |
+| `src/components/` | 工具列、聲部選單、抽屜、譜庫、匯出、分享、外部 AI 轉換 |
+| `src/i18n/` | 中文、英文介面 |
+| `api/` | Vercel Functions：短網址分享（`share.ts`）、分享頁的標題與預覽圖（`page.ts`、`og.ts`） |
 | `server/` | 照片辨識服務（Vite 外掛） |
 | `omr/` | 辨識伺服器：Audiveris、拍子修正（`repair.mjs`）、歌詞對位（`lyrics.mjs`）、部署腳本（`deploy.sh`） |
 
 渲染用 [abcjs](https://github.com/paulrosen/abcjs)，音色用 [smplr](https://github.com/danigb/smplr)（General MIDI soundfont 與 LinnDrum 鼓機取樣）。
+
+## 設計重點
+
+- **文字譜是唯一的資料來源**：在五線譜上做的每一個編輯，都是對文字譜的一小段修改（`edit.ts`）；文字轉 ABC 時會記下每一行的位置（`format.ts`），點譜面才能對回文字。所以復原／重做、分享、匯出、「原始文字」看到的都是同一份資料，不會有兩份不同步。
+- **播放和亮音同步**：每個聲部有自己的音量節點，「只聽這部」、靜音、加強可以在播放中即時切換。音色取樣只有約 3 秒，長音靠在取樣穩定的段落找循環點延長（`loop.ts`），避免接縫有雜音。
+- **大部分事情都在瀏覽器裡做完**：譜存在 localStorage，不用註冊；MusicXML 解析、PDF 和圖片、MIDI、MP3（離線合成，Web Worker 編碼，不卡畫面）都在本機完成。只有分享和照片辨識會用到伺服器。
+- **分享連結有期限**：短網址的譜存在 Vercel Blob，可選 1 小時、1 天、1 週。分享頁會先輸出標題和預覽圖，傳到 LINE 才有漂亮的預覽卡片。
+- **匯入後自動檢查**：每小節拍數、各聲部小節數都會檢查，辨識錯的地方列成提醒，點一下就跳到那個小節修。
 
 ## 聯絡
 
