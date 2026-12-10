@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import abcjs, { type ClickListener, type TuneObject } from 'abcjs';
-import { duplicateVoice, moveVoice, parseLegato, removeVoice, renameVoice, setVoiceAttr, toAbc } from './legato/format';
+import { parseLegato, renameVoice, toAbc } from './legato/format';
 import { VoiceMenu } from './components/VoiceMenu';
 import { ExternalAi } from './components/ExternalAi';
 import { ExportDialog } from './components/ExportDialog';
 import { DRUMS, drumByKey, drumByStep, drumStep, isDrums } from './legato/drums';
-import { findInstrument, instrumentGroups } from './legato/instruments';
+import { findInstrument } from './legato/instruments';
 import { type VoiceMix } from './legato/player';
 import {
   hasSharedScore,
@@ -18,7 +18,7 @@ import { checkScore } from './legato/validate';
 import { recheck } from './legato/recheck';
 import './components/SettingsTabs.css';
 import { keyName, parseKey } from './legato/keys';
-import { DEFAULT_TRANSPOSITION, TRANSPOSITIONS } from './legato/transpositions';
+import { DEFAULT_TRANSPOSITION } from './legato/transpositions';
 import {
   actions,
   findShared,
@@ -41,17 +41,6 @@ import { deleteMeasures, insertScore, joinScores, scoreVoices, spliceScore } fro
 import { loadModules, rememberModule, renameModule, saveModules, type ScoreModule } from './legato/modules';
 import { beatsPerBar } from './legato/metronome';
 import { MetronomeDialog } from './components/MetronomeDialog';
-import { PartMenu } from './components/PartMenu';
-import {
-  loadPartStore,
-  loadPartView,
-  newPartId,
-  sameVoiceSet,
-  savePartStore,
-  savePartView,
-  voiceIndexes,
-  type PartScore,
-} from './legato/parts';
 import { centerLyrics, closestLyric, drawOverlay } from './legato/overlay';
 import { LibraryDrawer } from './components/LibraryDrawer';
 import { NotePopover } from './components/NotePopover';
@@ -63,7 +52,6 @@ import * as E from './legato/edit';
 import './App.css';
 import { t as tr } from './i18n';
 import {
-  type Practice,
   DEFAULT_PRACTICE,
   breaksEvery,
   DEFAULT_STAFFWIDTH,
@@ -93,8 +81,11 @@ import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import { ScoreBar } from './components/ScoreBar';
 import { SharePanels } from './components/SharePanels';
-import { setConcert, setZoom, useView, zoomBy } from './stores/view';
+import { setZoom, useView, zoomBy } from './stores/view';
 import { useScore } from './stores/score';
+import { useParts, usePartVoices, useSavedParts } from './stores/parts';
+import { deleteVoice, duplicateVoiceAt, moveVoiceBy, pickInstrument, pickTransposition, updatePractice } from './app/voices';
+import { VoicesSettings } from './components/settings/VoicesSettings';
 import { getSrc, setSrc, updateLibrary, useLibrary } from './stores/library';
 import {
   applyEdit,
@@ -143,7 +134,6 @@ import {
 import { closePanel, openPanel, pickSettingsTab, toast as showToast, useUi } from './stores/ui';
 
 
-const EMPTY_PARTS: PartScore[] = [];
 
 
 export default function App() {
@@ -167,16 +157,8 @@ export default function App() {
     metroBeats,
     place,
   } = usePlayback(useShallow((p) => p));
-  const [partStore, setPartStore] = useState(loadPartStore);
-  const [partId, setPartId] = useState<string | null>(() => {
-    const view = loadPartView(lib.current.scoreId);
-    if (!view || !('id' in view)) return null;
-    return (partStore[lib.current.scoreId] ?? []).some((p) => p.id === view.id) ? view.id : null;
-  });
-  const [customVoices, setCustomVoices] = useState<string[] | null>(() => {
-    const view = loadPartView(lib.current.scoreId);
-    return view && 'voices' in view ? view.voices : null;
-  });
+  const partId = useParts((p) => p.partId);
+  const scoreParts = useSavedParts();
   // Practice range in measure numbers (inclusive), and whether to loop it.
   // Practice selection in measure numbers (inclusive), like a text selection.
   // Notes inside a Shift-drag box, so they can move up or down an octave together.
@@ -194,8 +176,6 @@ export default function App() {
   // Phones: 100% fills the screen width (half of a phone is too small to tap notes).
   const narrow = useMediaQuery('(max-width: 700px)');
   // A note added with "+" that has no pitch yet (a rest drawn dashed until a digit fills it).
-  // Voice waiting for a second click to confirm deletion (settings drawer).
-  const [confirmVoice, setConfirmVoice] = useState<number | null>(null);
   // Menu opened by clicking a voice name on the score.
   const [voiceMenu, setVoiceMenu] = useState<{ voice: number; left: number; top: number } | null>(null);
   const { sel, pending, picked, caret, range, extendNext, editing, inputDur, canUndo, canRedo } = useEditor(
@@ -227,8 +207,6 @@ export default function App() {
   // Last selection the view scrolled for: only a move to another note scrolls.
   const scrolledFor = useRef('');
   const partVoicesRef = useRef<number[] | null>(null);
-  const partStoreRef = useRef(partStore);
-  partStoreRef.current = partStore;
   // Whether abcjs reported the current click as a click on a note (reset on
   // every press; a click that isn't clears the selection).
   const noteClicked = useRef(false);
@@ -347,21 +325,7 @@ export default function App() {
     [score.voices, practice],
   );
 
-  const scoreParts = partStore[lib.current.scoreId] ?? EMPTY_PARTS;
-  const partCleared = !partId && customVoices !== null && customVoices.length === 0;
-  const wantedKey = partId
-    ? (scoreParts.find((p) => p.id === partId)?.voices.join('\0') ?? '')
-    : customVoices && customVoices.length
-      ? customVoices.join('\0')
-      : '';
-  const partVoices = useMemo(() => {
-    if (partCleared) return [];
-    if (!wantedKey) return null;
-    const idx = voiceIndexes(wantedKey.split('\0'), score.voices);
-    if (!idx.length) return [];
-    if (idx.length === score.voices.length) return null;
-    return idx;
-  }, [partCleared, wantedKey, score.voices]);
+  const partVoices = usePartVoices();
   partVoicesRef.current = partVoices;
   const sheet = useMemo(() => {
     if (partVoices && partVoices.length === 0) return { abc: '', lineMap: parsed.lineMap, offsets: [] as number[], empty: true };
@@ -665,18 +629,6 @@ export default function App() {
     setBpmOverride(null);
     setPractice([]);
     setVoiceMenu(null);
-    const view = loadPartView(scoreId);
-    const known = view && 'id' in view && (partStoreRef.current[scoreId] ?? []).some((p) => p.id === view.id);
-    if (known && view && 'id' in view) {
-      setPartId(view.id);
-      setCustomVoices(null);
-    } else if (view && 'voices' in view) {
-      setPartId(null);
-      setCustomVoices(view.voices);
-    } else {
-      setPartId(null);
-      setCustomVoices(null);
-    }
   }, [scoreId]);
 
   // A different part is a different page: stop, and drop a caret that pointed into the old drawing.
@@ -693,38 +645,6 @@ export default function App() {
     setSel(null);
   }, [partSig]);
 
-  const choosePart = (id: string | null) => {
-    setPartId(id);
-    setCustomVoices(null);
-    savePartView(scoreId, id ? { id } : null);
-  };
-
-  const chooseVoices = (names: string[]) => {
-    if (names.length === score.voices.length) {
-      choosePart(null);
-      return;
-    }
-    if (names.length === 0) {
-      setPartId(null);
-      setCustomVoices([]);
-      savePartView(scoreId, { voices: [] });
-      return;
-    }
-    const match = scoreParts.find((p) => sameVoiceSet(p.voices, names));
-    if (match) {
-      choosePart(match.id);
-      return;
-    }
-    setPartId(null);
-    setCustomVoices(names);
-    savePartView(scoreId, { voices: names });
-  };
-
-  const togglePartVoice = (index: number) => {
-    const current = partVoices ?? score.voices.map((_, i) => i);
-    const next = current.includes(index) ? current.filter((i) => i !== index) : [...current, index].sort((a, b) => a - b);
-    chooseVoices(next.map((i) => score.voices[i].name));
-  };
 
 
   // Scrolling the score by hand stops following. Looking around before play
@@ -1365,15 +1285,6 @@ export default function App() {
     add: edit.chordTone,
   };
 
-  /** Delete a whole voice (undoable). */
-  function deleteVoice(i: number) {
-    const v = score.voices[i];
-    if (!v || score.voices.length <= 1) return;
-    apply({ src: removeVoice(src, i), sel: null });
-    setPractice((prev) => withRows(prev).filter((_, j) => j !== i));
-    setConfirmVoice(null);
-    showToast(tr("已刪除聲部「{name}」，按 ⌘Z / Ctrl+Z 可以復原", { name: v.name }));
-  }
 
   const DUR_KEYS: Record<string, number> = { w: 1, h: 1 / 2, q: 1 / 4, e: 1 / 8, s: 1 / 16 };
 
@@ -1758,34 +1669,6 @@ export default function App() {
 
   // Always build one row per voice: the stored list can be empty or short
   // (it is reset when switching scores), and a missing row means the defaults.
-  const withRows = (prev: Practice[]) => score.voices.map((_, j) => prev[j] ?? DEFAULT_PRACTICE);
-
-  const updatePractice = (i: number, patch: Partial<Practice>) =>
-    setPractice((prev) => withRows(prev).map((p, j) => (j === i ? { ...p, ...patch } : p)));
-
-  const focusVoice = (i: number) =>
-    setPractice((prev) => withRows(prev).map((p, j) => ({ ...p, muted: false, solo: false, volume: j === i ? 1 : 0.2 })));
-
-  const resetMix = () => setPractice(() => score.voices.map(() => DEFAULT_PRACTICE));
-
-  const pickInstrument = (i: number, id: string) => {
-    const voice = score.voices[i];
-    const oldDefault = DEFAULT_TRANSPOSITION[voice.instrument] ?? 'C';
-    const newDefault = DEFAULT_TRANSPOSITION[id] ?? 'C';
-    setSrc((s) => {
-      let next = setVoiceAttr(s, i, 'instrument', id);
-      // Follow the instrument's usual transposition unless the user picked a different one.
-      if (voice.transposition === oldDefault && newDefault !== oldDefault) {
-        next = setVoiceAttr(next, i, 'in', newDefault === 'C' ? null : newDefault);
-      }
-      return next;
-    });
-  };
-
-  const pickTransposition = (i: number, id: string) =>
-    setSrc((s) => setVoiceAttr(s, i, 'in', id === 'C' ? null : id));
-
-  const hasTransposing = score.voices.some((v) => v.transposition !== 'C');
 
   const onImport = async (file: File) => {
     if (importing) return;
@@ -2311,36 +2194,15 @@ export default function App() {
           muted={(practice[voiceMenu.voice] ?? DEFAULT_PRACTICE).muted}
           canDelete={score.voices.length > 1}
           onDuplicate={() => {
-            const i = voiceMenu.voice;
-            const base = score.voices[i].name.replace(/\s+\d+$/, '');
-            const names = new Set(score.voices.map((v) => v.name));
-            let n = 2;
-            while (names.has(`${base} ${n}`)) n++;
-            const name = `${base} ${n}`;
-            const next = duplicateVoice(src, i, name);
-            // Select the copy's first note so editing can start right away.
-            const parsedNext = parseLegato(next);
-            const first = E.voiceTokens(parsedNext, i + 1, E.contextOf(parsedNext)).find(E.isMusic);
-            apply({ src: next, sel: first ? { voice: i + 1, at: first.abs } : null });
-            setPractice((prev) => {
-              const rows = withRows(prev);
-              rows.splice(i + 1, 0, rows[i] ?? DEFAULT_PRACTICE);
-              return rows;
-            });
+            const name = duplicateVoiceAt(voiceMenu.voice);
             setVoiceMenu(null);
-            showToast(tr("已複製成「{name}」{p1}", { name: name, p1: editing ? '' : tr("，按「編輯」就能修改") }));
+            if (name) showToast(tr("已複製成「{name}」{p1}", { name: name, p1: editing ? '' : tr("，按「編輯」就能修改") }));
           }}
           canUp={voiceMenu.voice > 0}
           canDown={voiceMenu.voice < score.voices.length - 1}
           onMove={(dir) => {
-            const i = voiceMenu.voice;
-            const j = i + dir;
-            apply({ src: moveVoice(src, i, dir), sel: null });
-            setPractice((prev) => {
-              const rows = withRows(prev);
-              [rows[i], rows[j]] = [rows[j], rows[i]];
-              return rows;
-            });
+            const j = voiceMenu.voice + dir;
+            moveVoiceBy(voiceMenu.voice, dir);
             // Follow the voice to its new place on the score.
             requestAnimationFrame(() => {
               const listed = partVoicesRef.current;
@@ -2434,132 +2296,7 @@ export default function App() {
           <PracticeSettings />
         )}
 
-        {settingsTab === 'voices' && (
-          <>
-          {score.voices.length > 1 && (
-            <section className="setting-group">
-              <h3>{tr("分部譜")}</h3>
-              <p className="setting-note">{tr("點開勾選。勾到的聲部會變成上面的標籤，譜和播放都只留這些。")}</p>
-              <PartMenu
-                voices={score.voices.map((v) => v.name)}
-                parts={scoreParts}
-                activeId={partVoices ? partId : null}
-                picked={partVoices}
-                onAll={() => choosePart(null)}
-                onNone={() => chooseVoices([])}
-                onSaved={choosePart}
-                onToggle={togglePartVoice}
-                onSave={(label) => {
-                  if (!partVoices) return;
-                  const part: PartScore = {
-                    id: newPartId(),
-                    name: label,
-                    voices: partVoices.map((i) => score.voices[i].name),
-                  };
-                  setPartStore((prev) => {
-                    const next = { ...prev, [scoreId]: [...(prev[scoreId] ?? []), part] };
-                    savePartStore(next);
-                    return next;
-                  });
-                  choosePart(part.id);
-                }}
-                onDelete={(id) => {
-                  setPartStore((prev) => {
-                    const next = { ...prev, [scoreId]: (prev[scoreId] ?? []).filter((p) => p.id !== id) };
-                    savePartStore(next);
-                    return next;
-                  });
-                  if (partId === id) choosePart(null);
-                }}
-              />
-            </section>
-          )}
-
-          <section className="setting-group">
-            <div className="group-head">
-              <h3>{tr("聲部")}</h3>
-              <button className="link" onClick={resetMix}>{tr("音量全部還原")}</button>
-            </div>
-            {hasTransposing && (
-              <label className="check">
-                <input type="checkbox" checked={concert} onChange={(e) => setConcert(e.target.checked)} />
-                {tr("譜面顯示實際音高（指揮總譜）")}
-              </label>
-            )}
-            {score.voices.map((v, i) => {
-              const p = practice[i] ?? DEFAULT_PRACTICE;
-              return (
-                <div className="voice-card" key={i}>
-                  <div className="voice-head">
-                    <div className="voice-name">{v.name}</div>
-                    {score.voices.length > 1 && (
-                      <button
-                        className={confirmVoice === i ? 'link-danger confirm' : 'link-danger'}
-                        onClick={() => (confirmVoice === i ? deleteVoice(i) : setConfirmVoice(i))}
-                        onBlur={() => setConfirmVoice((c) => (c === i ? null : c))}
-                        title={tr("刪除這個聲部（可以復原）")}
-                      >
-                        {confirmVoice === i ? tr("確定刪除？") : tr("刪除聲部")}
-                      </button>
-                    )}
-                  </div>
-                  <div className="voice-fields">
-                    <label>
-                      {tr("樂器")}
-                      <select value={v.instrument} onChange={(e) => pickInstrument(i, e.target.value)}>
-                        {instrumentGroups().map(([group, list]) => (
-                          <optgroup key={group} label={group}>
-                            {list.map((inst) => (
-                              <option key={inst.id} value={inst.id}>{inst.label}</option>
-                            ))}
-                          </optgroup>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      {tr("樂器調")}
-                      <select value={v.transposition} onChange={(e) => pickTransposition(i, e.target.value)}>
-                        {TRANSPOSITIONS.map((t) => (
-                          <option key={t.id} value={t.id}>{t.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  <div className="voice-mix">
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={p.volume}
-                      onChange={(e) => updatePractice(i, { volume: Number(e.target.value) })}
-                      aria-label={tr("{name} 音量", { name: v.name })}
-                    />
-                    <button
-                      className={p.solo ? 'toggle on' : 'toggle'}
-                      onClick={() => updatePractice(i, { solo: !p.solo })}
-                      title={tr("只聽這個聲部，其他聲部先關掉（可以同時選好幾部）")}
-                    >
-                      {tr("只聽這部")}
-                    </button>
-                    <button
-                      className={p.muted ? 'toggle on' : 'toggle'}
-                      onClick={() => updatePractice(i, { muted: !p.muted })}
-                      title={tr("關掉這個聲部")}
-                    >
-                      {tr("靜音")}
-                    </button>
-                    <button className="toggle" onClick={() => focusVoice(i)} title={tr("這個聲部大聲，其他聲部變小聲")}>
-                      {tr("加強這部")}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </section>
-
-          </>
-        )}
+        {settingsTab === 'voices' && <VoicesSettings />}
 
         {settingsTab === 'layout' && (
           <LayoutSettings />

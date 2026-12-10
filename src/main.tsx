@@ -8,11 +8,13 @@ import { connectLibraryStorage } from './stores/library'
 import { connectEditorToLibrary } from './stores/editor'
 import { connectSystemTheme } from './stores/ui'
 import { connectScore } from './stores/score'
+import { connectPartsToLibrary } from './stores/parts'
 
 installTooltips()
 connectLibraryStorage()
 connectEditorToLibrary()
 connectScore()
+connectPartsToLibrary()
 connectSystemTheme()
 
 createRoot(document.getElementById('root')!).render(
