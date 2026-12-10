@@ -3,6 +3,7 @@ import { headerFileName } from '../legato/download';
 import { setHeaderField } from '../legato/format';
 import { scoreTitle } from '../legato/library';
 import { t as tr } from '../i18n';
+import { closeDialog, useUi } from '../app/uiStore';
 
 
 const FIELDS = [
@@ -23,14 +24,14 @@ function headerValue(src: string, key: Key): string {
 }
 
 interface Props {
-  open: boolean;
   src: string;
-  onClose: () => void;
   onSave: (src: string) => void;
 }
 
 /** Edit the title, credits and file name, all kept in the score's header lines. */
-export function ScoreInfoDialog({ open, src, onClose, onSave }: Props) {
+export function ScoreInfoDialog({ src, onSave }: Props) {
+  const open = useUi((s) => s.info);
+  const onClose = () => closeDialog('info');
   const [values, setValues] = useState<Record<Key, string>>(() => read(src));
 
   useEffect(() => {
@@ -41,10 +42,10 @@ export function ScoreInfoDialog({ open, src, onClose, onSave }: Props) {
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeDialog('info');
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open]);
 
   const save = () => {
     let next = src;

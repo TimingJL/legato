@@ -6,6 +6,7 @@ import { scoreTitle } from '../legato/library';
 import './ExportDialog.css';
 import { SheetPreview } from './SheetPreview';
 import { t as tr } from '../i18n';
+import { closeDialog, toast, useUi } from '../app/uiStore';
 
 
 type Format = 'mp3' | 'pdf' | 'png' | 'jpg' | 'legato' | 'musicxml' | 'midi' | 'abc';
@@ -41,6 +42,28 @@ function initialFormat(): Format {
 }
 
 export function ExportDialog(props: {
+  src: string;
+  /** The practice selection on the score, offered as the MIDI range. */
+  selection: { from: number; to: number } | null;
+  /** The tempo the score is being played at (quarter notes per minute). */
+  tempo?: number;
+}) {
+  const open = useUi((s) => s.export);
+  const target = useUi((s) => s.exportTarget);
+  return (
+    <ExportDialogBody
+      key={target?.id ?? 'current'}
+      open={open}
+      onClose={() => closeDialog('export')}
+      src={target?.src ?? props.src}
+      selection={target ? null : props.selection}
+      tempo={target ? undefined : props.tempo}
+      onMessage={toast}
+    />
+  );
+}
+
+function ExportDialogBody(props: {
   open: boolean;
   onClose: () => void;
   src: string;
@@ -68,10 +91,10 @@ export function ExportDialog(props: {
 
   useEffect(() => {
     if (!open || busy) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeDialog('export');
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose, busy]);
+  }, [open, busy]);
 
   const fmt = FORMATS.find((f) => f.id === format)!;
   const audio = format === 'mp3';

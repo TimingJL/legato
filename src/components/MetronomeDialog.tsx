@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { usePlayhead } from '../app/playhead';
+import { closeDialog, useUi } from '../app/uiStore';
 import { t as tr } from '../i18n';
 
 
@@ -6,14 +8,9 @@ const MIN_BPM = 30;
 const MAX_BPM = 300;
 
 export function MetronomeDialog(props: {
-  open: boolean;
-  onClose: () => void;
   bpm: number;
   beats: number;
   running: boolean;
-  /** 1-based, or null when stopped. */
-  measure: number | null;
-  beat: number | null;
   scoreBpm: number;
   scoreBeats: number;
   onBpm: (bpm: number) => void;
@@ -22,14 +19,18 @@ export function MetronomeDialog(props: {
   onUseScore: () => void;
 }) {
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
-  const { open, onClose } = props;
+  const open = useUi((s) => s.metronome);
+  const onClose = () => closeDialog('metronome');
+  const place = usePlayhead();
+  const measure = props.running ? (place?.measure ?? null) : null;
+  const beat = props.running ? (place?.beat ?? null) : null;
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeDialog('metronome');
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open]);
 
   const commit = (raw: string) => {
     const n = Math.round(Number(raw));
@@ -50,12 +51,12 @@ export function MetronomeDialog(props: {
         <div className="modal-body">
           <div className="metro-dots" aria-hidden>
             {Array.from({ length: props.beats }, (_, i) => (
-              <span key={i} className={`${i === 0 ? 'accent' : ''} ${props.running && props.beat === i + 1 ? 'lit' : ''}`} />
+              <span key={i} className={`${i === 0 ? 'accent' : ''} ${props.running && beat === i + 1 ? 'lit' : ''}`} />
             ))}
           </div>
           <p className="metro-now">
-            {props.running && props.measure && props.beat
-              ? tr("第 {measure} 小節 · 第 {beat} 拍", { measure: props.measure, beat: props.beat })
+            {props.running && measure && beat
+              ? tr("第 {measure} 小節 · 第 {beat} 拍", { measure: measure, beat: beat })
               : tr("按開始打拍")}
           </p>
 

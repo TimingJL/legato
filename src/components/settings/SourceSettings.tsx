@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import { downloadScore } from '../../legato/download';
 import { t as tr } from '../../i18n';
+import { toast } from '../../app/uiStore';
 
 interface Props {
   src: string;
@@ -9,10 +10,9 @@ interface Props {
   /** Problems found in the score, shown above the text. */
   warnings: ReactNode;
   onRecheck: () => void;
-  onToast: (message: string) => void;
 }
 
-export function SourceSettings({ src, setSrc, warnings, onRecheck, onToast }: Props) {
+export function SourceSettings({ src, setSrc, warnings, onRecheck }: Props) {
   return (
     <>
           <div className="source-head">
@@ -23,8 +23,8 @@ export function SourceSettings({ src, setSrc, warnings, onRecheck, onToast }: Pr
                 className="toggle"
                 onClick={() => {
                   void navigator.clipboard.writeText(src).then(
-                    () => onToast(tr("已複製原始文字")),
-                    () => onToast(tr("瀏覽器不讓我複製，請自己選取文字。")),
+                    () => toast(tr("已複製原始文字")),
+                    () => toast(tr("瀏覽器不讓我複製，請自己選取文字。")),
                   );
                 }}
               >
@@ -35,7 +35,7 @@ export function SourceSettings({ src, setSrc, warnings, onRecheck, onToast }: Pr
                 className="toggle"
                 onClick={() => {
                   downloadScore(src);
-                  onToast(tr("已下載 Legato 檔"));
+                  toast(tr("已下載 Legato 檔"));
                 }}
               >
                 {tr("下載")}
