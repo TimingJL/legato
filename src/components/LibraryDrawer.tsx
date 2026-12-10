@@ -1,7 +1,8 @@
 import { usePanel } from '../stores/ui';
 import { useEffect, useState } from 'react';
 import { Drawer } from './Drawer';
-import { actions, scoreTitle, type Library } from '../legato/library';
+import { actions, scoreTitle } from '../legato/library';
+import { updateLibrary, useLibrary } from '../stores/library';
 import { OMR_URL } from '../legato/omr';
 import { ImportDialog } from './ImportDialog';
 import './LibraryDrawer.css';
@@ -11,8 +12,6 @@ import { t as tr } from '../i18n';
 const CONTACT_NAME = 'Taiming';
 const CONTACT_EMAIL = 'eefozeo@gmail.com';
 export function LibraryDrawer(props: {
-  lib: Library;
-  setLib: (fn: (lib: Library) => Library) => void;
   /** Import a text score, PDF, or image into the current project. */
   onImport: (file: File) => void;
   /** Open the download / export dialog for a score. */
@@ -21,7 +20,8 @@ export function LibraryDrawer(props: {
 }) {
   const [isOpen, close] = usePanel('library');
   const [importOpen, setImportOpen] = useState(false);
-  const { lib, setLib } = props;
+  const lib = useLibrary((s) => s.lib);
+  const setLib = updateLibrary;
   // A file dropped anywhere is imported by the page itself, which closes the
   // library; the import window goes with it.
   useEffect(() => {

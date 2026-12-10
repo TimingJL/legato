@@ -48,11 +48,7 @@ import {
   actions,
   findShared,
   currentScore,
-  ensureCurrent,
-  loadLibrary,
-  saveLibrary,
   scoreTitle,
-  type Library,
 } from './legato/library';
 import { fileTitle } from './legato/download';
 import { Drawer } from './components/Drawer';
@@ -136,17 +132,15 @@ import { LayoutSettings } from './components/settings/LayoutSettings';
 import { PracticeSettings } from './components/settings/PracticeSettings';
 import { SourceSettings } from './components/settings/SourceSettings';
 import { Toast } from './components/Toast';
+import { setSrc, updateLibrary, useLibrary } from './stores/library';
 import { closePanel, openPanel, openSettings, pickSettingsTab, toast as showToast, useUi } from './stores/ui';
 
 
 const EMPTY_PARTS: PartScore[] = [];
 
-function initialLibrary(): Library {
-  return loadLibrary();
-}
 
 export default function App() {
-  const [lib, setLib] = useState<Library>(initialLibrary);
+  const lib = useLibrary((s) => s.lib);
   // A library score other than the open one, when exporting from the library.
   const [exportOther, setExportOther] = useState<{ id: string; src: string } | null>(null);
   const [concert, setConcert] = useState(false);
@@ -329,13 +323,6 @@ export default function App() {
     saveModules(next);
     setModules(next);
   }, [lib.projects]);
-  const setSrc = useCallback(
-    (next: string | ((s: string) => string)) =>
-      setLib((l) =>
-        actions.updateCurrentSrc(l, typeof next === 'function' ? next(currentScore(l).src) : next),
-      ),
-    [],
-  );
 
   const parsed = useMemo(() => parseLegato(src, { concert, barNumbers }), [src, concert, barNumbers]);
   const notes = useMemo(() => headerNotes(src), [src]);
@@ -349,13 +336,6 @@ export default function App() {
   const origKey = useMemo(() => parseKey(score.key), [score.key]);
   const currentKeyName = origKey ? keyName(origKey.pc + score.transpose, origKey.minor) : score.key;
 
-  // Persist the library; drop a shared-link hash once it has been imported.
-  const fromOtherTab = useRef(false);
-  useEffect(() => {
-    // Don't echo another tab's change back; with different open scores the tabs would ping-pong.
-    if (fromOtherTab.current) fromOtherTab.current = false;
-    else saveLibrary(lib);
-  }, [lib]);
   useEffect(() => applyTheme(theme), [theme]);
   useEffect(() => {
     try {
@@ -385,34 +365,19 @@ export default function App() {
       /* storage unavailable */
     }
   }, [layout]);
-  // Another tab changed the library: take its data, keep this tab's open score.
-  useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.key !== 'legato:library' || !e.newValue) return;
-      fromOtherTab.current = true;
-      setLib((mine) => {
-        const theirs = loadLibrary();
-        return ensureCurrent({ ...theirs, current: mine.current });
-      });
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
   // A shared score that matches one already in the library by title: ask what to do.
   const [shareChoice, setShareChoice] = useState<{
     src: string;
     match: { projectId: string; scoreId: string; title: string };
   } | null>(null);
-  const libRef = useRef(lib);
-  libRef.current = lib;
   /** A score from a share link: add it, open the copy already here, or ask. */
   const receiveShared = (shared: string) => {
-    const match = findShared(libRef.current, shared);
+    const match = findShared(useLibrary.getState().lib, shared);
     if (!match) {
-      setLib((l) => actions.addScore(l, l.current.projectId, shared));
+      updateLibrary((l) => actions.addScore(l, l.current.projectId, shared));
       showToast(tr("已把分享的譜加到你的譜庫"));
     } else if (match.same) {
-      setLib((l) => actions.open(l, match.projectId, match.scoreId));
+      updateLibrary((l) => actions.open(l, match.projectId, match.scoreId));
       showToast(tr("這份譜已經在你的譜庫裡了，直接幫你打開"));
     } else setShareChoice({ src: shared, match });
   };
@@ -2263,14 +2228,14 @@ export default function App() {
       });
       return true;
     }
-    setLib((l) => actions.addScore(l, l.current.projectId, text));
+    updateLibrary((l) => actions.addScore(l, l.current.projectId, text));
     showToast(tr("{reason}已另外存成一份新的譜。", { reason: result.reason }));
     return true;
   };
 
   const keepImported = (prompt: VoiceMapPrompt, reason = prompt.reason) => {
     setVoiceMap(null);
-    setLib((l) => actions.addScore(l, l.current.projectId, prompt.text));
+    updateLibrary((l) => actions.addScore(l, l.current.projectId, prompt.text));
     showToast(tr("{reason}已另外存成一份新的譜。", { reason: reason }));
   };
 
@@ -2301,7 +2266,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       setVoiceMap(null);
-      setLib((l) => actions.addScore(l, l.current.projectId, prompt.text));
+      updateLibrary((l) => actions.addScore(l, l.current.projectId, prompt.text));
       showToast(tr("{reason}已另外存成一份新的譜。", { reason: prompt.reason }));
     };
     window.addEventListener('keydown', onKey);
@@ -2328,7 +2293,7 @@ export default function App() {
     setImporting(null);
     if (finishPatch(outcome.text)) return;
     keepModule(outcome.text);
-    setLib((l) => actions.addScore(l, l.current.projectId, outcome.text));
+    updateLibrary((l) => actions.addScore(l, l.current.projectId, outcome.text));
     const n = headerNotes(outcome.text).length + parseLegato(outcome.text).errors.length;
     const message = n ? tr("{message}（有 {n} 個提醒）", { message: outcome.message, n: n }) : outcome.message;
     showToast(tr(message), n ? { label: tr("查看"), run: () => openPanel('notes') } : undefined);
@@ -2366,7 +2331,7 @@ export default function App() {
       if (!joined.ok) {
         patchRef.current = null;
         texts.forEach(keepModule);
-        setLib((l) => texts.reduce((acc, part) => actions.addScore(acc, acc.current.projectId, part), l));
+        updateLibrary((l) => texts.reduce((acc, part) => actions.addScore(acc, acc.current.projectId, part), l));
         showToast(tr("{reason}這 {length} 個檔案已另外各存成一份新的譜。", { reason: joined.reason, length: texts.length }));
         return;
       }
@@ -3052,8 +3017,7 @@ export default function App() {
         />
       )}
 
-      <LibraryDrawer lib={lib}
-        setLib={setLib}
+      <LibraryDrawer
         onImport={(f) => void onImport(f)}
         importing={importing !== null}
         onExport={(doc) => {
@@ -3083,7 +3047,7 @@ export default function App() {
       <ExternalAi
         onCreate={(text, message) => {
           keepModule(text);
-          setLib((l) => actions.addScore(l, l.current.projectId, text));
+          updateLibrary((l) => actions.addScore(l, l.current.projectId, text));
           showToast(tr(message));
         }}
       />
@@ -3433,7 +3397,7 @@ export default function App() {
                     const { src: shared, match } = shareChoice;
                     const title = tr("{title}（分享的版本）", { title: match.title });
                     const copy = shared.replace(/^#\s+.+$/m, `# ${title}`);
-                    setLib((l) => actions.addScore(l, match.projectId, copy));
+                    updateLibrary((l) => actions.addScore(l, match.projectId, copy));
                     setShareChoice(null);
                     showToast(tr("已另存為「{title}」，你原本的譜沒有動", { title }));
                   }}
@@ -3443,7 +3407,7 @@ export default function App() {
                 <button
                   onClick={() => {
                     const { match } = shareChoice;
-                    setLib((l) => actions.open(l, match.projectId, match.scoreId));
+                    updateLibrary((l) => actions.open(l, match.projectId, match.scoreId));
                     setShareChoice(null);
                   }}
                 >
@@ -3453,7 +3417,7 @@ export default function App() {
                   className="danger"
                   onClick={() => {
                     const { src: shared, match } = shareChoice;
-                    setLib((l) => actions.replaceScore(l, match.projectId, match.scoreId, shared));
+                    updateLibrary((l) => actions.replaceScore(l, match.projectId, match.scoreId, shared));
                     setShareChoice(null);
                     showToast(tr("已換成分享的版本"));
                   }}
