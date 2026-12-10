@@ -16,7 +16,6 @@ import {
 import { notePlace } from './legato/notePlace';
 import { checkScore } from './legato/validate';
 import { recheck } from './legato/recheck';
-import { ScoreToolsMenu } from './components/ScoreToolsMenu';
 import './components/SettingsTabs.css';
 import { keyName, parseKey, transposeTo } from './legato/keys';
 import { DEFAULT_TRANSPOSITION, TRANSPOSITIONS } from './legato/transpositions';
@@ -105,10 +104,12 @@ import { PracticeSettings } from './components/settings/PracticeSettings';
 import { SourceSettings } from './components/settings/SourceSettings';
 import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
+import { ScoreBar } from './components/ScoreBar';
 import { SharePanels } from './components/SharePanels';
 import { getSrc, setSrc, updateLibrary, useLibrary } from './stores/library';
 import {
   applyEdit,
+  clearRange,
   recordUndo,
   redo,
   setCaret,
@@ -125,10 +126,8 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 import {
   setBpmOverride,
-  setEvenDynamics as saveEvenDynamics,
   setFollow,
   setHear,
-  setLoopRange,
   setMetroBeats,
   setMetroBpm,
   setPausedAt,
@@ -138,6 +137,7 @@ import {
 } from './stores/playback';
 import {
   clearHighlight,
+  setEvenDynamics,
   halt,
   isPlaying,
   litElements,
@@ -184,7 +184,6 @@ export default function App() {
     playing,
     pausedAt,
     follow,
-    loopRange,
     bpmOverride,
     practice,
     hearClick,
@@ -194,12 +193,6 @@ export default function App() {
     metroBeats,
     place,
   } = usePlayback(useShallow((p) => p));
-  // Set when the switch is flipped, so a change mid-playback restarts from the same spot.
-  const dynamicsSwitched = useRef(false);
-  const setEvenDynamics = (next: boolean) => {
-    dynamicsSwitched.current = true;
-    saveEvenDynamics(next);
-  };
   const [partStore, setPartStore] = useState(loadPartStore);
   const [partId, setPartId] = useState<string | null>(() => {
     const view = loadPartView(lib.current.scoreId);
@@ -647,7 +640,6 @@ export default function App() {
     writtenOffsets: sheet.offsets,
     starts,
     meter: score.meter,
-    evenDynamics,
     range: rangeWhole,
     caretWhole: caret?.whole ?? null,
     scrollToLit: (onlyIfNeeded) => scrollToPlaying(onlyIfNeeded),
@@ -796,13 +788,6 @@ export default function App() {
     };
   }, [follow, playing]);
 
-  // Switching dynamics while playing: carry on from the same spot with the new loudness.
-  useEffect(() => {
-    if (!dynamicsSwitched.current) return;
-    dynamicsSwitched.current = false;
-    if (playing) void play(position());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [evenDynamics]);
 
   // Click: put the caret on the note. Shift+click (or the touch "extend" button):
   // select whole measures from the caret's measure to the clicked one.
@@ -843,10 +828,7 @@ export default function App() {
     if (isPlaying()) void play(whole);
   };
 
-  const clearSelection = () => {
-    setRange(null);
-    setExtendNext(false);
-  };
+  const clearSelection = clearRange;
 
   /**
    * A reminder points at measures (and maybe parts): select those measures, as
@@ -1674,10 +1656,6 @@ export default function App() {
     };
   }, [tune, editing, curSel?.at, curSel?.voice, curSel?.after, selDrums]);
 
-  // Entering edit mode selects nothing, so the view stays put; typing without a
-  // selection continues at the end of the first voice.
-  const startEditing = () => setEditing(true);
-
   // Keyboard: Space plays/pauses, Esc clears the selection, then the caret.
   const keysRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keysRef.current = (e) => {
@@ -2226,118 +2204,15 @@ export default function App() {
             }}
           />
           <div className="score-bar">
-            {pickedLive.length ? (
-              <div className="selection-bar" role="status">
-                <span className="sel-label">{tr("已選取 {n} 個音", { n: pickedLive.length })}</span>
-                <button className="toggle" onClick={() => setPicked([])} aria-label={tr("取消選取")} title={tr("取消選取（Esc）")}>
-                  ✕
-                </button>
-              </div>
-            ) : activeRange ? (
-              <div className="selection-bar" role="status">
-                <span className="sel-label">
-                  {activeRange.to !== activeRange.from
-                    ? tr("已選取第 {from}–{to} 小節", { from: activeRange.from, to: activeRange.to })
-                    : tr("已選取第 {from} 小節", { from: activeRange.from })}
-                </span>
-                <div className="segmented small" role="group" aria-label={tr("播放方式")}>
-                  <button className={loopRange ? 'on' : ''} aria-pressed={loopRange} onClick={() => setLoopRange(true)}>
-                    {tr("🔁 循環播放")}
-                  </button>
-                  <button className={!loopRange ? 'on' : ''} aria-pressed={!loopRange} onClick={() => setLoopRange(false)}>
-                    {tr("播放一次")}
-                  </button>
-                </div>
-                <button className="toggle desk-only" onClick={cutMeasures} title={tr("刪除選取的小節（Delete）")}>
-                  {tr("刪除")}
-                </button>
-                <button className="toggle" onClick={clearSelection} aria-label={tr("取消選取")} title={tr("取消選取（Esc）")}>
-                  ✕
-                </button>
-              </div>
-            ) : caret && !editing ? (
-              <div className="selection-bar" role="status">
-                <span className="sel-label caret-label">{tr("從第 {measure} 小節開始", { measure: caret.measure })}</span>
-                <button
-                  className={extendNext ? 'toggle on' : 'toggle'}
-                  aria-pressed={extendNext}
-                  onClick={() => setExtendNext((v) => !v)}
-                  title={tr("接著點另一個音，選取一段範圍（也可以按住 Shift 點）")}
-                >
-                  {extendNext ? tr("點結束的音…") : tr("選取範圍")}
-                </button>
-                <button className="toggle" onClick={() => setCaret(null)} aria-label={tr("清除起點")} title={tr("清除起點（Esc）")}>
-                  ✕
-                </button>
-              </div>
-            ) : !editing ? (
-              <span className="score-info">
-                <span>♩ = {bpm}</span>
-                <span className="sep">·</span>
-                <span>{currentKeyName}</span>
-              </span>
-            ) : null}
-            {!editing && (
-              <div className="score-actions">
-                <div className="btn-group desk-only">
-                <button
-                  type="button"
-                  className="toggle"
-                  onClick={undo}
-                  disabled={!canUndo}
-                  title={tr("復原上一步（⌘Z 或 Ctrl+Z）")}
-                >
-                  {tr("復原")}
-                </button>
-                <button
-                  type="button"
-                  className="toggle"
-                  onClick={redo}
-                  disabled={!canRedo}
-                  title={tr("重做（⌘⇧Z、Ctrl+Shift+Z 或 Ctrl+Y）")}
-                >
-                  {tr("重做")}
-                </button>
-                <button className="toggle" onClick={openPatch} disabled={importing !== null} title={tr("匯入幾頁，取代一段或插入")}>
-                  {tr("用匯入修正")}
-                </button>
-                </div>
-                <div className="btn-group">
-                <button
-                  className={hearClick ? 'toggle on' : 'toggle'}
-                  aria-pressed={hearClick}
-                  onClick={() => setHear(!hearClick)}
-                  title={hearClick ? tr("點音符時發出聲音（再按一下關閉）") : tr("點音符時發出聲音")}
-                >
-                  {tr("點擊發聲")}
-                </button>
-                <button
-                  type="button"
-                  className={evenDynamics ? 'toggle on' : 'toggle'}
-                  aria-pressed={evenDynamics}
-                  onClick={() => setEvenDynamics(!evenDynamics)}
-                  title={tr("不管 pp、ff 這些記號，每個音一樣大聲")}
-                >
-                  {tr("忽略強弱")}
-                </button>
-                </div>
-                <button className="toggle edit-toggle desk-only" onClick={startEditing} title={tr("在譜上直接輸入與修改音符")}>
-                  {tr("✎ 編輯")}
-                </button>
-                <ScoreToolsMenu
-                  canUndo={canUndo}
-                  canRedo={canRedo}
-                  importing={importing !== null}
-                  canDelete={activeRange !== null}
-                  onUndo={undo}
-                  onRedo={redo}
-                  onPatch={openPatch}
-                  onEdit={startEditing}
-                  onDelete={cutMeasures}
-                  onMetronome={() => openPanel('metronome')}
-                />
-              </div>
-            )}
+            <ScoreBar
+              pickedCount={pickedLive.length}
+              activeRange={activeRange}
+              bpm={bpm}
+              keyName={currentKeyName}
+              importing={importing !== null}
+              onPatch={openPatch}
+              onCut={cutMeasures}
+            />
             {editing && (
               <EditToolbar
                 edit={edit}

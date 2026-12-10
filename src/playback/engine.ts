@@ -14,6 +14,7 @@ import {
   setPlaying,
   setFollow,
   setClickOn,
+  setEvenDynamics as saveEvenDynamics,
   usePlayback,
   type Place,
 } from '../stores/playback';
@@ -32,7 +33,6 @@ export interface PlayContext {
   /** Where each measure starts, in whole notes. */
   starts: number[];
   meter: string;
-  evenDynamics: boolean;
   /** The practice range, in whole notes. */
   range: { from: number; to: number } | null;
   /** The playback start point, in whole notes. */
@@ -194,7 +194,7 @@ export async function play(fromWhole?: number): Promise<void> {
       writtenOffsets: c.writtenOffsets,
       fromWhole: from,
       toWhole: to,
-      evenDynamics: c.evenDynamics,
+      evenDynamics: usePlayback.getState().evenDynamics,
       onEnd: () => {
         const range = ctx?.range;
         if (usePlayback.getState().loopRange && range && to !== undefined) {
@@ -293,4 +293,10 @@ export function findPlaying(): void {
 export function setClicks(on: boolean): void {
   setClickOn(on);
   clicksWhilePlaying(on);
+}
+
+/** The even-dynamics switch: remembered, and while playing, carry on from the same spot with the new loudness. */
+export function setEvenDynamics(on: boolean): void {
+  saveEvenDynamics(on);
+  if (isPlaying()) void play(position());
 }

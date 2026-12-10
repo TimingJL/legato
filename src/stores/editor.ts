@@ -120,3 +120,8 @@ export function connectEditorToLibrary(): () => void {
     if (state.lib.current.scoreId !== prev.lib.current.scoreId) resetForScore();
   });
 }
+
+/** Clear the practice range (and a pending "extend to the next tap"). */
+export function clearRange(): void {
+  set({ range: null, extendNext: false });
+}
