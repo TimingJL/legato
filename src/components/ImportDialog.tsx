@@ -22,13 +22,14 @@ export function ImportDialog(props: { open: boolean; onClose: () => void; onFile
   const fileRef = useRef<HTMLInputElement>(null);
   const [hot, setHot] = useState(false);
 
+  const { open, onClose } = props;
   useEffect(() => {
-    if (!props.open) return;
+    if (!open) return;
     setHot(false);
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [props.open, props.onClose]);
+  }, [open, onClose]);
 
   if (!props.open) return null;
   // On <body>: the library drawer slides with a transform, which would pin a

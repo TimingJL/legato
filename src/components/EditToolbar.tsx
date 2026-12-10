@@ -6,15 +6,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { instrumentGroups } from '../legato/instruments';
 import { DRUMS } from '../legato/drums';
 import { t as tr } from '../i18n';
+import { DURATIONS } from '../editing/durations';
 
 
-export const DURATIONS = [
-  { value: 1, title: tr("全音符"), key: 'W' },
-  { value: 1 / 2, title: tr("二分音符"), key: 'H' },
-  { value: 1 / 4, title: tr("四分音符"), key: 'Q' },
-  { value: 1 / 8, title: tr("八分音符"), key: 'E' },
-  { value: 1 / 16, title: tr("十六分音符"), key: 'S' },
-];
 
 const DEGREES = ['Do', 'Re', 'Mi', 'Fa', 'Sol', 'La', 'Si'];
 

@@ -189,6 +189,9 @@ export function NotePopover(props: {
   const ref = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number; below: boolean } | null>(null);
 
+  // Runs after every render on purpose: the box follows the note as the score
+  // redraws, scrolls or zooms. It settles because an unchanged place keeps `prev`.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box || !props.target.length) return;

@@ -177,6 +177,8 @@ export function ScoreView() {
   // Keep one practice row per voice.
   useEffect(() => {
     setPractice((prev) => score.voices.map((_, i) => prev[i] ?? DEFAULT_PRACTICE));
+  // Only when voices are added or removed; renaming one keeps its row.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [score.voices.length]);
 
   const mix: VoiceMix[] = useMemo(
@@ -429,6 +431,8 @@ export function ScoreView() {
     if (!caret || editing) return;
     const el = tune.getElementFromChar(caret.startChar) as unknown as { abselem?: { elemset?: SVGElement[] } } | null;
     el?.abselem?.elemset?.forEach((x) => x.classList.add('legato-caret-note'));
+  // The range by value: activeRange is a new object every render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tune, activeRange?.from, activeRange?.to, caret, editing]);
 
   // Voice names on the score open the voice menu.
@@ -935,6 +939,8 @@ export function ScoreView() {
       if (r.top < top) pane.scrollBy({ top: r.top - top, behavior: 'smooth' });
       else if (r.bottom > bottom) pane.scrollBy({ top: r.bottom - bottom, behavior: 'smooth' });
     }
+  // The selection by value (curSel is a new object every render); setSelEls is stable.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tune, editing, curSel?.at, curSel?.voice, curSel?.after, pending, sheet.lineMap, pickedLive]);
 
   // Hovering above or below the selected note shows a faint note there, drawn on
@@ -1048,6 +1054,8 @@ export function ScoreView() {
       pane?.removeEventListener('scroll', hide);
       hide();
     };
+  // The selection by value: curSel is a new object every render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tune, editing, curSel?.at, curSel?.voice, curSel?.after, selDrums]);
 
   // Keyboard: Space plays/pauses, Esc clears the selection, then the caret.

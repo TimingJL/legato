@@ -8,7 +8,7 @@ import { parseLegato } from '../legato/format';
 import { DRUMS, drumByKey, drumByStep, drumStep, isDrums } from '../legato/drums';
 import { findInstrument } from '../legato/instruments';
 import { DEFAULT_TRANSPOSITION } from '../legato/transpositions';
-import { DURATIONS } from '../components/EditToolbar';
+import { DURATIONS } from './durations';
 import { deleteVoice } from '../app/voices';
 import { previewNote } from '../playback/engine';
 import { applyEdit, redo, setInputDur, setPending, setPicked, setSel, undo, useEditor } from '../stores/editor';

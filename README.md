@@ -143,7 +143,7 @@ npm install
 npm run dev
 ```
 
-設計重點、程式架構、辨識伺服器和部署方式，請看 [開發說明](docs/development.md)。
+設計重點、程式架構、辨識伺服器和部署方式，請看 [開發說明](docs/development.md)；關於程式碼的常見問題（檔案大小、測試、狀態管理、重構、AI 協作）在[常見問題](docs/development.md#常見問題)。
 
 ## 聯絡
 
