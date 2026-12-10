@@ -98,9 +98,8 @@
 
 ## 已知的限制與接下來想做的
 
-- **`App.tsx` 太大**（約 4,000 行）：播放、編輯、譜庫、匯出的狀態都在同一個元件。打算拆成 `usePlayback`、`useScoreEditor`、`useLibrary` 這樣的 hooks。
-- **還沒有自動化測試**：拍數計算、編輯指令、MusicXML 匯入、符槓規則都是純函式，最適合先補測試，再拆 `App.tsx`。
-- **沒有 CI**：之後加 GitHub Actions，跑 lint、型別檢查和測試。
+- **`App.tsx` 還是很大**（約 3,600 行）：已經拆出設定常數、復原紀錄（`useHistory`）、瀏覽器狀態的 hooks 和三個設定分頁；播放、編輯、譜庫的狀態還在同一個元件，下一步拆成 `usePlayback`、`useScoreEditor`、`useLibrary`。播放牽涉音訊、計時和畫面同步，要先補上整合測試再動。
+- **測試只涵蓋純邏輯**：編輯指令、拍數檢查、符槓、匯入匯出、復原紀錄都有單元測試；畫面和播放還沒有，之後考慮用 Playwright 補幾條主要流程。
 - **資料只在一台裝置上**：如果要跨裝置同步，需要帳號和後端，跟「不用註冊」的取捨要再想。
 
 ## 架構
@@ -127,6 +126,10 @@
 | `src/legato/importer.ts`、`prompt.ts` | 匯入流程、給 AI 的轉譜提示詞與回覆解析 |
 | `src/legato/library.ts`、`share.ts` | 譜庫儲存、分享連結 |
 | `src/components/` | 工具列、聲部選單、抽屜、譜庫、匯出、分享、外部 AI 轉換 |
+| `src/components/settings/` | 設定抽屜的「播放」「版面」「原始文字」分頁 |
+| `src/app/history.ts` | 復原／重做：存整份文字和選取，最多 200 步；`useHistory` 給 React 用 |
+| `src/app/hooks.ts` | `useMediaQuery`（手機版面）、`useStoredChoice`（記在 localStorage 的選項） |
+| `src/app/preferences.ts`、`headerNotes.ts`、`patch.ts` | 設定的預設值與選項、譜最上面的提醒、取代／插入小節的表單 |
 | `src/i18n/` | 中文、英文介面 |
 | `api/` | Vercel Functions：短網址分享（`share.ts`）、分享頁的標題與預覽圖（`page.ts`、`og.ts`） |
 | `server/` | 照片辨識服務（Vite 外掛） |
@@ -140,7 +143,14 @@
 npm install
 npm run dev      # http://localhost:5173
 npm run build    # 輸出到 dist/
+npm test         # 單元測試（Vitest）
+npm run lint
+npm run typecheck
 ```
+
+每次 push 和 pull request，GitHub Actions 會跑 lint、型別檢查、測試和 build（`.github/workflows/ci.yml`）。
+
+測試放在被測的檔案旁邊（`*.test.ts`）。需要 `DOMParser` 的測試（MusicXML）在檔案開頭標 `// @vitest-environment jsdom`。
 
 **PDF／照片自動辨識**（選用）：把 `.env.example` 複製成 `.env`，填入 `ANTHROPIC_API_KEY`，重新啟動 `npm run dev`。辨識服務是 Vite 開發伺服器上的 `POST /api/recognize`，模型設定在 `server/recognize.ts` 開頭。部署成靜態網站時不會有這個服務，匯入照片會提示改用「用 ChatGPT／Gemini 轉換照片」。
 
