@@ -14,9 +14,6 @@ import {
   sharedScoreId,
 } from './legato/share';
 import { notePlace } from './legato/notePlace';
-import { checkScore } from './legato/validate';
-import { recheck } from './legato/recheck';
-import './components/SettingsTabs.css';
 import { keyName, parseKey } from './legato/keys';
 import { DEFAULT_TRANSPOSITION } from './legato/transpositions';
 import {
@@ -25,7 +22,6 @@ import {
   currentScore,
   scoreTitle,
 } from './legato/library';
-import { Drawer } from './components/Drawer';
 import { ModuleRail } from './components/ModuleRail';
 import {
   importFile,
@@ -57,14 +53,10 @@ import {
   DEFAULT_STAFFWIDTH,
   ZOOM_STEPS,
   PANE_FRACTION_AT_100,
-  SETTINGS_TABS,
   PAGE_MAX_WIDTH,
 } from './app/preferences';
 import {
   headerNotes,
-  dropHeaderNote,
-  isBeatNote,
-  dropHeaderNotes,
 } from './app/headerNotes';
 import {
   patchJob,
@@ -74,9 +66,6 @@ import {
   patchWhere,
 } from './app/patch';
 import { useMediaQuery, useStoredChoice } from './app/hooks';
-import { LayoutSettings } from './components/settings/LayoutSettings';
-import { PracticeSettings } from './components/settings/PracticeSettings';
-import { SourceSettings } from './components/settings/SourceSettings';
 import { Toast } from './components/Toast';
 import { TopBar } from './components/TopBar';
 import { ScoreBar } from './components/ScoreBar';
@@ -85,7 +74,8 @@ import { setZoom, useView, zoomBy } from './stores/view';
 import { useScore } from './stores/score';
 import { useParts, usePartVoices, useSavedParts } from './stores/parts';
 import { deleteVoice, duplicateVoiceAt, moveVoiceBy, pickInstrument, pickTransposition, updatePractice } from './app/voices';
-import { VoicesSettings } from './components/settings/VoicesSettings';
+import { SettingsDrawer } from './components/settings/SettingsDrawer';
+import { NotesDialog } from './components/dialogs/NotesDialog';
 import { getSrc, setSrc, updateLibrary, useLibrary } from './stores/library';
 import {
   applyEdit,
@@ -131,7 +121,7 @@ import {
   trackPlace,
   updatePlayContext,
 } from './playback/engine';
-import { closePanel, openPanel, pickSettingsTab, toast as showToast, useUi } from './stores/ui';
+import { closePanel, openPanel, toast as showToast, useUi } from './stores/ui';
 
 
 
@@ -142,7 +132,6 @@ export default function App() {
   const exportOther = useUi((u) => u.exportDoc);
   const { zoom, layout, pageWidth, barNumbers, concert } = useView();
   const panel = useUi((u) => u.open);
-  const settingsTab = useUi((u) => u.settingsTab);
   // With the "fit the screen" layout: how wide to draw a line (SVG units at 100%).
   const [fitWidth, setFitWidth] = useState(DEFAULT_STAFFWIDTH);
   const {
@@ -739,74 +728,8 @@ export default function App() {
     }, delay);
   };
 
-  /**
-   * Every "wrong number of beats" reminder at once, as one change (one undo).
-   * Reminders of other kinds need a look at the original, so they stay.
-   */
-  const fixAllNotes = () => {
-    const names = score.voices.map((v) => v.name);
-    let next = src;
-    const done = new Set<string>();
-    for (const text of notes.filter(isBeatNote)) {
-      const place = notePlace(text, names);
-      const voice = place?.voices[0];
-      if (!place || voice === undefined) continue;
-      const parsedNext = parseLegato(next);
-      const edit = E.fitMeasureLength({ src: next, parsed: parsedNext, ctx: E.contextOf(parsedNext) }, voice, place.from);
-      done.add(text); // fixed now, or already fine
-      if (edit) next = edit.src;
-    }
-    if (!done.size) return;
-    const still = new Set(checkScore(next).map((i) => i.message));
-    next = dropHeaderNote(next, (line) => !done.has(line) && (!/^Music Line:/.test(line) || still.has(line)));
-    apply({ src: next, sel: null });
-    closePanel('notes');
-    showToast(
-      tr("已把 {n} 個拍數不對的小節調整成剛好一小節，請對照原譜（按 ⌘Z / Ctrl+Z 可以復原）", { n: done.size }),
-    );
-  };
 
-  /** Apply the import rules again to this score as it is (no re-import), as one undoable change. */
-  const recheckScore = () => {
-    const r = recheck(src);
-    closePanel('notes');
-    const fixed = [
-      r.triplets ? tr("{n} 個被讀壞的三連音", { n: r.triplets }) : '',
-      r.measures ? tr("{n} 個小節的拍數", { n: r.measures }) : '',
-      r.dynamics ? tr("{n} 個重複的記號", { n: r.dynamics }) : '',
-      r.hairpins ? tr("{n} 個漸強漸弱", { n: r.hairpins }) : '',
-      r.trills ? tr("{n} 個人聲聲部的顫音（tr）", { n: r.trills }) : '',
-    ].filter(Boolean);
-    if (r.src !== src) apply({ src: r.src, sel: null });
-    showToast(
-      (fixed.length ? tr("已修正 {list}", { list: fixed.join('、') }) : tr("沒有可以自動修正的地方")) +
-        (r.left ? tr("；還有 {n} 個地方要對照原譜，列在提醒裡", { n: r.left }) : tr("；沒有其他提醒了")) +
-        (r.src !== src ? tr("（按 ⌘Z / Ctrl+Z 可以復原）") : ''),
-    );
-  };
 
-  /** "Measure 116 has 4⅓ beats": reshape that measure to fit, drop the reminder, and show it. */
-  const fixNote = (text: string) => {
-    const place = notePlace(text, score.voices.map((v) => v.name));
-    const voice = place?.voices[0];
-    if (!place || voice === undefined) return;
-    const edit = E.fitMeasureLength(env, voice, place.from);
-    if (!edit) {
-      showToast(tr("這一小節的拍數已經對了"));
-      return;
-    }
-    // Drop this reminder, and the parser's own warnings the fix made go away.
-    const still = new Set(checkScore(edit.src).map((i) => i.message));
-    const next = dropHeaderNote(edit.src, (line) => line !== text && (!/^Music Line:/.test(line) || still.has(line)));
-    apply({ src: next, sel: null });
-    showToast(
-      tr("已把 {voice} 第 {measure} 小節調整成剛好一小節，請對照原譜（按 ⌘Z / Ctrl+Z 可以復原）", {
-        voice: score.voices[voice].name,
-        measure: place.from,
-      }),
-    );
-    goToNote(text, 400);
-  };
 
   const cutMeasures = () => {
     if (!activeRange) return;
@@ -1660,12 +1583,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [routeFile, routePatch]);
 
-  useEffect(() => {
-    if (!panel.notes) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closePanel('notes');
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [panel.notes]);
 
   // Always build one row per voice: the stored list can be empty or short
   // (it is reset when switching scores), and a missing row means the defaults.
@@ -1991,17 +1908,6 @@ export default function App() {
   }, []);
 
   const warnCount = notes.length + parsed.errors.length;
-  const warnings =
-    warnCount > 0 ? (
-      <ul className="errors">
-        {notes.map((n) => (
-          <li key={`n:${n}`}>{n}</li>
-        ))}
-        {parsed.errors.map((e) => (
-          <li key={`e:${e}`}>{e}</li>
-        ))}
-      </ul>
-    ) : null;
 
   return (
     <div className="app">
@@ -2277,35 +2183,7 @@ export default function App() {
         </div>
       )}
 
-      <Drawer side="right" open={panel.settings} onClose={() => closePanel('settings')} title={tr("設定")}>
-        <div className="settings-tabs" role="tablist" aria-label={tr("設定分類")}>
-          {SETTINGS_TABS.map((t) => (
-            <button
-              key={t.id}
-              role="tab"
-              aria-selected={settingsTab === t.id}
-              className={settingsTab === t.id ? 'on' : ''}
-              onClick={() => pickSettingsTab(t.id)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {settingsTab === 'practice' && (
-          <PracticeSettings />
-        )}
-
-        {settingsTab === 'voices' && <VoicesSettings />}
-
-        {settingsTab === 'layout' && (
-          <LayoutSettings />
-        )}
-
-        {settingsTab === 'more' && (
-          <SourceSettings src={src} setSrc={setSrc} warnings={warnings} onRecheck={recheckScore} onToast={showToast} />
-        )}
-      </Drawer>
+      <SettingsDrawer />
 
       <ExportDialog
         key={exportOther?.id ?? 'current'}
@@ -2485,81 +2363,7 @@ export default function App() {
         </div>
       )}
 
-      <div className={`modal-root ${panel.notes ? 'open' : ''}`} inert={!panel.notes}>
-        <div className="modal-backdrop" onClick={() => closePanel('notes')} />
-        <div className="modal notes-dialog" role="dialog" aria-modal="true" aria-label={tr("提醒")}>
-          <header className="modal-head">
-            <div className="modal-title">
-              <h2>{tr("提醒")}</h2>
-              <span className="modal-sub">{title}</span>
-            </div>
-            <button className="icon" onClick={() => closePanel('notes')} aria-label={tr("關閉")}>
-              ✕
-            </button>
-          </header>
-          <div className="modal-body">
-            {warnCount ? (
-              <ul className="notes-list">
-                {notes.map((n) =>
-                  notePlace(n, score.voices.map((v) => v.name)) ? (
-                    <li key={`n:${n}`} className="note-item">
-                      <button className="note-link" onClick={() => goToNote(n)} title={tr("捲到譜上這個地方")}>
-                        {n}
-                      </button>
-                      {isBeatNote(n) && (
-                        <button
-                          className="note-fix"
-                          onClick={() => fixNote(n)}
-                          title={tr("把這一小節的節奏調整成剛好一小節，後面的小節就會對齊")}
-                        >
-                          {tr("調整成剛好一小節")}
-                        </button>
-                      )}
-                    </li>
-                  ) : (
-                    <li key={`n:${n}`}>{n}</li>
-                  ),
-                )}
-                {parsed.errors.map((e) => (
-                  <li key={`e:${e}`} className="error">
-                    {e}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="setting-note">{tr("這份譜沒有提醒。")}</p>
-            )}
-            {notes.length > 0 && (
-              <p className="setting-note">{tr("匯入時留下的提醒，寫在原始文字最上面（「//」開頭的幾行）。看過就可以刪掉。")}</p>
-            )}
-          </div>
-          {notes.length > 0 && (
-            <footer className="modal-foot">
-              <span />
-              <button onClick={recheckScore} title={tr("用最新的規則重新檢查這份譜：能自動修正的會修好，其他的重新列出來")}>
-                {tr("↻ 重新檢查並修正")}
-              </button>
-              {notes.filter(isBeatNote).length > 1 && (
-                <button
-                  className="primary"
-                  onClick={fixAllNotes}
-                  title={tr("拍數不對的小節全部調整成剛好一小節；其他提醒要對照原譜，會留著")}
-                >
-                  {tr("拍數全部修正（{n} 個）", { n: notes.filter(isBeatNote).length })}
-                </button>
-              )}
-              <button
-                onClick={() => {
-                  setSrc(dropHeaderNotes(src));
-                  closePanel('notes');
-                }}
-              >
-                {tr("刪除這些提醒")}
-              </button>
-            </footer>
-          )}
-        </div>
-      </div>
+      <NotesDialog onGoTo={goToNote} />
 
       <Toast />
     </div>

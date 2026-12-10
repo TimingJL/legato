@@ -1,18 +1,27 @@
 // Settings → 原始文字: the score's text, with copy, download and re-check.
-import type { ReactNode } from 'react';
 import { downloadScore } from '../../legato/download';
+import { headerNotes } from '../../app/headerNotes';
+import { recheckScore } from '../../app/scoreFixes';
+import { setSrc } from '../../stores/library';
+import { useScore } from '../../stores/score';
+import { toast } from '../../stores/ui';
 import { t as tr } from '../../i18n';
 
-interface Props {
-  src: string;
-  setSrc: (src: string) => void;
-  /** Problems found in the score, shown above the text. */
-  warnings: ReactNode;
-  onRecheck: () => void;
-  onToast: (message: string) => void;
-}
-
-export function SourceSettings({ src, setSrc, warnings, onRecheck, onToast }: Props) {
+export function SourceSettings() {
+  const src = useScore((s) => s.src);
+  const errors = useScore((s) => s.parsed.errors);
+  const notes = headerNotes(src);
+  const warnings =
+    notes.length + errors.length > 0 ? (
+      <ul className="errors">
+        {notes.map((n) => (
+          <li key={`n:${n}`}>{n}</li>
+        ))}
+        {errors.map((e) => (
+          <li key={`e:${e}`}>{e}</li>
+        ))}
+      </ul>
+    ) : null;
   return (
     <>
           <div className="source-head">
@@ -23,8 +32,8 @@ export function SourceSettings({ src, setSrc, warnings, onRecheck, onToast }: Pr
                 className="toggle"
                 onClick={() => {
                   void navigator.clipboard.writeText(src).then(
-                    () => onToast(tr("已複製原始文字")),
-                    () => onToast(tr("瀏覽器不讓我複製，請自己選取文字。")),
+                    () => toast(tr("已複製原始文字")),
+                    () => toast(tr("瀏覽器不讓我複製，請自己選取文字。")),
                   );
                 }}
               >
@@ -35,7 +44,7 @@ export function SourceSettings({ src, setSrc, warnings, onRecheck, onToast }: Pr
                 className="toggle"
                 onClick={() => {
                   downloadScore(src);
-                  onToast(tr("已下載 Legato 檔"));
+                  toast(tr("已下載 Legato 檔"));
                 }}
               >
                 {tr("下載")}
@@ -43,7 +52,7 @@ export function SourceSettings({ src, setSrc, warnings, onRecheck, onToast }: Pr
               <button
                 type="button"
                 className="toggle"
-                onClick={onRecheck}
+                onClick={recheckScore}
                 title={tr("用最新的規則重新檢查這份譜：能自動修正的會修好，其他的重新列出來")}
               >
                 {tr("↻ 重新檢查並修正")}
